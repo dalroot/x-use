@@ -69,6 +69,10 @@ xuse reposts <username> 20 --json
 # Read a single tweet by full URL or numeric ID (extracts text, author, stats, links)
 xuse read https://x.com/user/status/1234567890 --json
 
+# Fetch a whole thread: the post, the chain it replies to, and all replies under it (oldest first)
+xuse conversation https://x.com/user/status/1234567890 --json
+xuse conversation 1234567890 50 --json
+
 # Fetch Home timeline (TL) or Explore feed
 xuse home 20 --json
 xuse explore 20 --json
@@ -95,3 +99,14 @@ xuse like <tweet_id> --json
 xuse retweet <tweet_id> --json
 xuse delete <tweet_id> --json
 ```
+
+### Media Upload (No post until you attach it to a tweet)
+```bash
+# Upload only — prints mediaId, type, category; nothing is posted
+xuse upload ./photo.jpg --json
+
+# Attach media to a tweet/reply (repeat --media, max 4 files)
+xuse tweet "Caption here" --media ./photo.jpg --media ./clip.mp4 --json
+xuse reply <tweet_id> "Reply text" --media ./photo.jpg --json
+```
+Limits: images ≤ 5 MB (`.jpg .jpeg .png .webp`), GIFs ≤ 15 MB, videos ≤ 512 MB (`.mp4 .mov`). Each upload step counts as a write (15 / 60 min budget, 15–30 s pacing), so a large video can exhaust the write budget mid-upload — nothing is published in that case; retry the upload later. Uploaded media that is never attached simply expires.

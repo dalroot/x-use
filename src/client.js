@@ -7,6 +7,7 @@ const { RateLimiter } = require('./rate_limiter');
 const { createProxyAgent, httpRequest, parseGraphQLResponse } = require('./transport');
 const tweetsOps = require('./operations/tweets');
 const usersOps = require('./operations/users');
+const mediaOps = require('./operations/media');
 
 /**
  * Browserless X (Twitter) GraphQL client designed for AI agents and CLI workflows.
@@ -114,12 +115,13 @@ class XUseClient {
     });
   }
 
-  _getApiGraphQL(fullPath, headers, operationName = '') {
+  _getApiGraphQL(fullPath, headers, operationName = '', reqOpts = {}) {
     return this._httpRequest({
       hostname: API_X_HOST,
       path: fullPath,
       method: 'GET',
       operationName,
+      ...(reqOpts.strict !== undefined ? { strict: reqOpts.strict } : {}),
       headers
     });
   }
@@ -324,10 +326,13 @@ class XUseClient {
 
   /**
    * Fetch original tweets authored by a user via api.x.com UserOriginalsTimeline.
+   * Each tweet includes `quotedTweet` (recursively normalized, when the tweet
+   * quotes another) and `inReplyToTweetId`/`inReplyToScreenName`/`conversationId`
+   * (when it is a reply).
    * @param {string} screenName - Username without '@'.
    * @param {number} [count=20] - Number of tweets to request.
    * @param {string|null} [cursor=null] - Pagination cursor.
-   * @returns {Promise<Array<{id:string, text:string, author:string, screenName:string, createdAt:string, likes:number, retweets:number, replies:number, views:string, links:string[], url:string}>>}
+   * @returns {Promise<Array<{id:string, text:string, author:string, screenName:string, createdAt:string, likes:number, retweets:number, replies:number, views:string, links:string[], url:string, quotedTweet?:object, inReplyToTweetId?:string, inReplyToScreenName?:string}>>}
    */
   getUserTweets(screenName, count = 20, cursor = null) {
     return usersOps.getUserTweets(this, screenName, count, cursor);
@@ -349,9 +354,11 @@ class XUseClient {
    * @param {number} [count=20]
    * @param {'Latest'|'Top'|'People'|'Photos'|'Videos'} [product='Latest']
    * @param {string|null} [cursor=null]
+   * @param {Object} [reqOpts] - Per-request overrides, e.g. `{ strict: false }`
+   *   to sleep the pacing gap instead of exiting mid-sequence (used by getConversation).
    */
-  searchTweets(query, count = 20, product = 'Latest', cursor = null) {
-    return usersOps.searchTweets(this, query, count, product, cursor);
+  searchTweets(query, count = 20, product = 'Latest', cursor = null, reqOpts = {}) {
+    return usersOps.searchTweets(this, query, count, product, cursor, reqOpts);
   }
 
   /**
@@ -375,10 +382,38 @@ class XUseClient {
 
   /**
    * Fetch a single tweet by full URL (https://x.com/.../status/ID) or numeric ID.
+   * The result includes `quotedTweet` when the tweet quotes another post, and
+   * `inReplyToTweetId`/`inReplyToScreenName` when it is a reply.
    * @param {string} tweetIdOrUrl - Tweet URL or numeric rest_id.
+   * @param {Object} [reqOpts] - Per-request overrides, e.g. `{ strict: false }`
+   *   to sleep the pacing gap instead of exiting mid-sequence (used by getConversation).
    */
-  getTweet(tweetIdOrUrl) {
-    return usersOps.getTweet(this, tweetIdOrUrl);
+  getTweet(tweetIdOrUrl, reqOpts = {}) {
+    return usersOps.getTweet(this, tweetIdOrUrl, reqOpts);
+  }
+
+  /**
+   * Fetch a whole conversation thread around one tweet: the focal tweet, the
+   * chain of tweets it replies to (ancestors, oldest first), and every reply
+   * under the conversation root (oldest first, flat — each item carries
+   * `inReplyToTweetId` so the tree can be rebuilt by the caller).
+   * @param {string} tweetIdOrUrl - Tweet URL or numeric rest_id.
+   * @param {number} [maxReplies=100] - Max replies to fetch (clamped to 100).
+   * @returns {Promise<{ focal: object, ancestors: Array<object>, replies: Array<object> }>}
+   */
+  getConversation(tweetIdOrUrl, maxReplies = 100) {
+    return usersOps.getConversation(this, tweetIdOrUrl, maxReplies);
+  }
+
+  /**
+   * Upload a photo, GIF, or video and return its media_id. Nothing is
+   * posted — attach the media_id to a tweet via createTweet/replyTweet
+   * `mediaIds`, or let it expire unused.
+   * @param {string} filePath - Local file (.jpg .jpeg .png .webp .gif .mp4 .mov).
+   * @returns {Promise<{ mediaId: string, type: string, category: string }>}
+   */
+  uploadMedia(filePath) {
+    return mediaOps.uploadMedia(this, filePath);
   }
 
   /**
@@ -413,6 +448,8 @@ class XUseClient {
    * Publish a single tweet. Never auto-retried on failure to prevent duplicate posts.
    * @param {string} text - Tweet body.
    * @param {Object} [options]
+   * @param {string[]} [options.mediaIds] - Already-uploaded media_id strings (max 4 total with `media`).
+   * @param {string[]} [options.media] - Local file paths to upload first, then attach (max 4 total with `mediaIds`).
    */
   createTweet(text, options = {}) {
     return tweetsOps.createTweet(this, text, options);
@@ -423,6 +460,8 @@ class XUseClient {
    * @param {string} tweetId
    * @param {string} text
    * @param {Object} [options]
+   * @param {string[]} [options.mediaIds] - Already-uploaded media_id strings (max 4 total with `media`).
+   * @param {string[]} [options.media] - Local file paths to upload first, then attach (max 4 total with `mediaIds`).
    */
   replyTweet(tweetId, text, options = {}) {
     return tweetsOps.replyTweet(this, tweetId, text, options);

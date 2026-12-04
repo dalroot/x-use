@@ -1,24 +1,69 @@
 const { TWEET_WRITE_FEATURES } = require('../constants');
+const { uploadMedia } = require('./media');
+
+/**
+ * Resolve media attachments for a tweet: `options.mediaIds` (already-uploaded
+ * media_id strings) and/or `options.media` (local file paths, uploaded first).
+ * At most 4 items total — X rejects more. Uploads happen before the tweet is
+ * built, so a failed upload never publishes a media-less tweet by accident.
+ */
+async function resolveMediaIds(client, options = {}) {
+  const ids = [];
+  if (options.mediaIds !== undefined) {
+    if (!Array.isArray(options.mediaIds)) {
+      throw new Error('options.mediaIds must be an array of media_id strings.');
+    }
+    for (const id of options.mediaIds) {
+      if (typeof id !== 'string' || !id) {
+        throw new Error('options.mediaIds must contain non-empty media_id strings.');
+      }
+      ids.push(id);
+    }
+  }
+  if (options.media !== undefined) {
+    if (!Array.isArray(options.media)) {
+      throw new Error('options.media must be an array of local file paths.');
+    }
+    for (const filePath of options.media) {
+      const uploaded = await uploadMedia(client, filePath);
+      ids.push(uploaded.mediaId);
+    }
+  }
+  if (ids.length > 4) {
+    throw new Error(`X allows at most 4 media items per tweet (got ${ids.length}).`);
+  }
+  return ids;
+}
 
 async function createTweet(client, text, options = {}) {
   const queryId = client.queryIds.CreateTweet;
   const apiPath = `/i/api/graphql/${queryId}/CreateTweet`;
   const headers = await client._getHeaders('POST', apiPath);
 
-  const payload = JSON.stringify({
-    variables: {
-      tweet_text: text,
-      media: {
-        media_entities: [],
-        possibly_sensitive: false
-      },
-      semantic_annotation_ids: [],
-      disallowed_reply_options: null,
-      semantic_annotation_options: {
-        source: 'UniversalLink'
-      },
-      ...options.variables
+  const mediaIds = await resolveMediaIds(client, options);
+
+  const variables = {
+    tweet_text: text,
+    media: {
+      media_entities: [],
+      possibly_sensitive: false
     },
+    semantic_annotation_ids: [],
+    disallowed_reply_options: null,
+    semantic_annotation_options: {
+      source: 'UniversalLink'
+    },
+    ...options.variables
+  };
+  if (mediaIds.length > 0) {
+    variables.media = {
+      media_entities: mediaIds.map((media_id) => ({ media_id, tagged_users: [] })),
+      possibly_sensitive: false
+    };
+  }
+
+  const payload = JSON.stringify({
+    variables,
     features: {
       ...TWEET_WRITE_FEATURES,
       ...options.features
@@ -148,5 +193,6 @@ module.exports = {
   postThread,
   deleteTweet,
   favoriteTweet,
-  retweet
+  retweet,
+  resolveMediaIds
 };

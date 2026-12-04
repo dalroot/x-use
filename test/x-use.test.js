@@ -192,6 +192,584 @@ test('normalizeTweetResult and extractTweetsFromInstructions handle x-web and li
   assert.equal(tweets[0].url, 'https://x.com/dallsirvan/status/111222333');
 });
 
+test('normalizeTweetResult includes quoted tweets (x-web and legacy) and reply-to refs', () => {
+  // Real-world shape: a quote-tweet of one of our own posts. The quoting
+  // tweet never @-mentions us, so without quotedTweet the quoted post is
+  // invisible in read/search/notifications.
+  const xwebQuoter = {
+    __typename: 'Tweet',
+    rest_id: '2128944177362973076',
+    core: { user_results: { result: { core: { name: 'TripleM', screen_name: 'MMMahmoodian' } } } },
+    details: {
+      full_text: 'من شخصا به دوره دستی کد نوشتن نمیخوام برگردم.',
+      created_at_ms: 1796407620000
+    },
+    counts: { favorite_count: 21, retweet_count: 0, reply_count: 0, quote_count: 1 },
+    views: { count: '191' },
+    quoted_tweet_results: {
+      __typename: 'TweetResults',
+      rest_id: '2128912334773235792',
+      result: {
+        __typename: 'Tweet',
+        rest_id: '2128912334773235792',
+        core: { user_results: { result: { core: { name: 'میوز فارسی', screen_name: 'musepersian' } } } },
+        details: {
+          full_text: 'اگه هوش مصنوعی‌ها یه روز اعتصاب کنن، اولین چیزی که از کار می‌افته چیه؟',
+          created_at_ms: 1796407228000
+        },
+        counts: { favorite_count: 2, retweet_count: 0, reply_count: 2, quote_count: 1 },
+        views: { count: '451' }
+      }
+    }
+  };
+
+  const normalized = normalizeTweetResult(xwebQuoter);
+  assert.equal(normalized.id, '2128944177362973076');
+  assert.equal(normalized.quotedTweet.id, '2128912334773235792');
+  assert.equal(normalized.quotedTweet.screenName, 'musepersian');
+  assert.match(normalized.quotedTweet.text, /اعتصاب/);
+  assert.equal(normalized.quotedTweet.url, 'https://x.com/musepersian/status/2128912334773235792');
+
+  // Legacy schema: legacy.quoted_status_result.result
+  const legacyQuoter = {
+    rest_id: '999',
+    legacy: {
+      full_text: 'comment on a quote',
+      id_str: '999',
+      created_at: 'Fri Dec 04 20:07:00 +0000 2026',
+      favorite_count: 1,
+      quoted_status_result: {
+        result: {
+          rest_id: '888',
+          legacy: {
+            full_text: 'the quoted post',
+            id_str: '888',
+            created_at: 'Fri Dec 04 18:00:00 +0000 2026',
+            favorite_count: 3
+          },
+          core: { user_results: { result: { core: { name: 'Someone', screen_name: 'someone' } } } }
+        }
+      }
+    },
+    core: { user_results: { result: { core: { name: 'Quoter', screen_name: 'quoter' } } } }
+  };
+  const legacyNormalized = normalizeTweetResult(legacyQuoter);
+  assert.equal(legacyNormalized.quotedTweet.id, '888');
+  assert.equal(legacyNormalized.quotedTweet.text, 'the quoted post');
+
+  // Tombstone quoted tweet: quoting tweet still normalizes, quotedTweet omitted.
+  const tombstoneQuoter = {
+    ...xwebQuoter,
+    quoted_tweet_results: {
+      __typename: 'TweetResults',
+      rest_id: '2128912334773235792',
+      result: { __typename: 'TweetTombstone', text: { text: 'This post is unavailable.' } }
+    }
+  };
+  const tombstoneNormalized = normalizeTweetResult(tombstoneQuoter);
+  assert.equal(tombstoneNormalized.id, '2128944177362973076');
+  assert.equal(tombstoneNormalized.quotedTweet, undefined);
+
+  // Reply-to reference from legacy fields.
+  const replier = {
+    rest_id: '777',
+    legacy: {
+      full_text: '@musepersian hello',
+      id_str: '777',
+      created_at: 'Fri Dec 04 20:00:00 +0000 2026',
+      favorite_count: 0,
+      in_reply_to_status_id_str: '2128912334773235792',
+      in_reply_to_screen_name: 'musepersian'
+    },
+    core: { user_results: { result: { core: { name: 'Replier', screen_name: 'replier' } } } }
+  };
+  const replyNormalized = normalizeTweetResult(replier);
+  assert.equal(replyNormalized.inReplyToTweetId, '2128912334773235792');
+  assert.equal(replyNormalized.inReplyToScreenName, 'musepersian');
+
+  // Reply-to reference from x-web fields: legacy in_reply_to_* is empty in
+  // x-web responses; the reply target lives in top-level reply_to_results /
+  // reply_to_user_results. Real shape: a mention replying to our strike tweet.
+  const xwebReplier = {
+    __typename: 'Tweet',
+    rest_id: '2128916401914310946',
+    core: { user_results: { result: { core: { name: 'Mohaka', screen_name: 'kaman_hasan0975' } } } },
+    legacy: { conversation_id_str: '2128912334773235792', entities: {}, lang: 'fa' },
+    details: {
+      full_text: '@musepersian زندگی ام رسما فلج میشه😂',
+      created_at_ms: 1796408198000
+    },
+    counts: { favorite_count: 0, retweet_count: 0, reply_count: 0, quote_count: 0 },
+    reply_to_results: { __typename: 'TweetResults', rest_id: '2128912334773235792' },
+    reply_to_user_results: {
+      rest_id: '2126348053024247808',
+      result: { __typename: 'User', core: { screen_name: 'musepersian' } }
+    }
+  };
+  const xwebReplyNormalized = normalizeTweetResult(xwebReplier);
+  assert.equal(xwebReplyNormalized.inReplyToTweetId, '2128912334773235792');
+  assert.equal(xwebReplyNormalized.inReplyToScreenName, 'musepersian');
+  assert.equal(xwebReplyNormalized.conversationId, '2128912334773235792');
+});
+
+test('CLI --help lists conversation, upload and --media', () => {
+  const { spawnSync } = require('child_process');
+  const cliPath = path.join(__dirname, '..', 'bin', 'x-use.js');
+  const res = spawnSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8' });
+  assert.equal(res.status, 0);
+  assert.match(res.stdout, /conversation <url\|id>/);
+  assert.match(res.stdout, /upload <file>/);
+  assert.match(res.stdout, /--media <file>/);
+});
+
+test('getConversation returns focal, ancestors oldest-first, and replies oldest-first', async () => {
+  const { getConversation } = require('../src/operations/users');
+
+  function xwebTweet(id, { text, screenName, name, replyTo, conversationId, createdMs, quoteTombstone = false }) {
+    const t = {
+      __typename: 'Tweet',
+      rest_id: id,
+      core: { user_results: { result: { core: { name: name || screenName, screen_name: screenName } } } },
+      legacy: { conversation_id_str: conversationId, entities: {}, lang: 'en' },
+      details: { full_text: text, created_at_ms: createdMs },
+      counts: { favorite_count: 0, retweet_count: 0, reply_count: 0, quote_count: 0 }
+    };
+    if (replyTo) {
+      t.reply_to_results = { __typename: 'TweetResults', rest_id: replyTo };
+      t.reply_to_user_results = { rest_id: '1', result: { __typename: 'User', core: { screen_name: 'musepersian' } } };
+    }
+    if (quoteTombstone) {
+      t.quoted_tweet_results = {
+        __typename: 'TweetResults',
+        rest_id: '999',
+        result: { __typename: 'TweetTombstone', text: { text: 'This post is unavailable.' } }
+      };
+    }
+    return normalizeTweetResult(t);
+  }
+
+  function legacyTweet(id, { text, screenName, name, replyTo, conversationId, createdAt }) {
+    return normalizeTweetResult({
+      rest_id: id,
+      legacy: {
+        full_text: text,
+        id_str: id,
+        created_at: createdAt,
+        favorite_count: 0,
+        conversation_id_str: conversationId,
+        ...(replyTo
+          ? { in_reply_to_status_id_str: replyTo, in_reply_to_screen_name: 'musepersian' }
+          : {})
+      },
+      core: { user_results: { result: { core: { name: name || screenName, screen_name: screenName } } } }
+    });
+  }
+
+  const root = xwebTweet('100', {
+    text: 'root post',
+    screenName: 'musepersian',
+    conversationId: '100',
+    createdMs: 1796359200000
+  });
+  const parent = legacyTweet('200', {
+    text: '@musepersian reply to root',
+    screenName: 'someone',
+    replyTo: '100',
+    conversationId: '100',
+    createdAt: 'Fri Dec 04 11:00:00 +0000 2026'
+  });
+  // Focal: x-web reply with a tombstone quoted tweet — the tombstone must not
+  // break the conversation fetch or appear as quotedTweet.
+  const focal = xwebTweet('300', {
+    text: '@someone reply to parent',
+    screenName: 'musepersian',
+    replyTo: '200',
+    conversationId: '100',
+    createdMs: 1796364600000,
+    quoteTombstone: true
+  });
+  const replyA = xwebTweet('400', {
+    text: '@musepersian first reply',
+    screenName: 'alice',
+    replyTo: '300',
+    conversationId: '100',
+    createdMs: 1796366400000
+  });
+  const replyB = legacyTweet('500', {
+    text: '@alice second reply',
+    screenName: 'bob',
+    replyTo: '400',
+    conversationId: '100',
+    createdAt: 'Fri Dec 04 13:00:00 +0000 2026'
+  });
+  const foreign = xwebTweet('600', {
+    text: 'another thread entirely',
+    screenName: 'carol',
+    replyTo: '999',
+    conversationId: '999',
+    createdMs: 1796370000000
+  });
+  // Our own reply in the thread: a plain conversation_id search omits the
+  // thread author's own tweets, so getConversation also runs a from: search.
+  const selfReply = xwebTweet('450', {
+    text: '@alice my own reply in the thread',
+    screenName: 'musepersian',
+    replyTo: '400',
+    conversationId: '100',
+    createdMs: 1796368200000
+  });
+
+  const byId = { 100: root, 200: parent, 300: focal };
+  // Search returns newest-first and includes the focal + a foreign thread tweet.
+  const fakeClient = {
+    getTweet: async (idOrUrl) => {
+      const id = String(idOrUrl).match(/(\d+)$/)?.[1] || String(idOrUrl);
+      return byId[id] || { id, raw: {} };
+    },
+    searchTweets: async (query) => (String(query).includes('from:') ? [selfReply] : [replyB, replyA, foreign, focal])
+  };
+
+  const conv = await getConversation(fakeClient, '300');
+  assert.equal(conv.focal.id, '300');
+  assert.equal(conv.focal.quotedTweet, undefined);
+  assert.deepEqual(
+    conv.ancestors.map((t) => t.id),
+    ['100', '200']
+  );
+  assert.deepEqual(
+    conv.replies.map((t) => t.id),
+    ['400', '450', '500']
+  );
+  assert.equal(conv.replies[0].inReplyToTweetId, '300');
+  assert.equal(conv.replies[1].inReplyToTweetId, '400');
+
+  // Empty replies: search finds nothing under the root.
+  const emptyClient = { ...fakeClient, searchTweets: async () => [] };
+  const emptyConv = await getConversation(emptyClient, '300');
+  assert.deepEqual(emptyConv.replies, []);
+  assert.deepEqual(
+    emptyConv.ancestors.map((t) => t.id),
+    ['100', '200']
+  );
+
+  // Ancestor walk is bounded at 10 even for a 12-deep chain.
+  const chain = {};
+  let prev = '1';
+  chain['1'] = legacyTweet('1', {
+    text: 'chain root',
+    screenName: 'u1',
+    conversationId: '1',
+    createdAt: 'Fri Dec 04 00:00:00 +0000 2026'
+  });
+  for (let i = 2; i <= 13; i++) {
+    chain[String(i)] = legacyTweet(String(i), {
+      text: `chain ${i}`,
+      screenName: `u${i}`,
+      replyTo: prev,
+      conversationId: '1',
+      createdAt: 'Fri Dec 04 00:00:00 +0000 2026'
+    });
+    prev = String(i);
+  }
+  const chainClient = {
+    getTweet: async (idOrUrl) => {
+      const id = String(idOrUrl).match(/(\d+)$/)?.[1] || String(idOrUrl);
+      return chain[id] || { id, raw: {} };
+    },
+    searchTweets: async () => []
+  };
+  const deepConv = await getConversation(chainClient, '13');
+  assert.equal(deepConv.ancestors.length, 10);
+  assert.equal(deepConv.ancestors[0].id, '3');
+  assert.equal(deepConv.ancestors[9].id, '12');
+
+  // A deleted/protected ancestor stops the walk instead of failing it.
+  const gapClient = {
+    getTweet: async (idOrUrl) => {
+      const id = String(idOrUrl).match(/(\d+)$/)?.[1] || String(idOrUrl);
+      if (id === '200') return { id: '200', raw: {} }; // tombstone: no text
+      return byId[id] || { id, raw: {} };
+    },
+    searchTweets: async () => []
+  };
+  const gapConv = await getConversation(gapClient, '300');
+  assert.deepEqual(gapConv.ancestors, []);
+});
+
+test('uploadMedia: INIT/APPEND/FINALIZE payloads, chunking, categories, size guards, STATUS polling', async () => {
+  const {
+    uploadMedia,
+    buildMultipart,
+    CHUNK_SIZE,
+    MAX_IMAGE_BYTES,
+    MAX_GIF_BYTES,
+    MAX_VIDEO_BYTES
+  } = require('../src/operations/media');
+
+  function makeFakeClient(handler) {
+    const calls = [];
+    return {
+      calls,
+      circuitBreaker: { recordSuccess: () => {} },
+      _getHeaders: async () => ({
+        authorization: 'Bearer FAKE',
+        'x-csrf-token': 'FAKECT0',
+        cookie: 'auth_token=FAKE; ct0=FAKECT0',
+        'content-type': 'application/json'
+      }),
+      _httpRequest: async (options, postData) => {
+        calls.push({ options, postData });
+        return handler(options, postData, calls);
+      },
+      _parseGraphQL: async (res) => {
+        if (res.statusCode !== 200) throw new Error(`uploadMedia failed with status ${res.statusCode}`);
+        const data = JSON.parse(res.body);
+        if (data.errors?.length) throw new Error(data.errors.map((e) => e.message).join(' | '));
+        return data;
+      }
+    };
+  }
+
+  function fieldsOf(postData) {
+    const s = postData.toString('utf8');
+    const out = {};
+    for (const m of s.matchAll(/name="([^"]+)"\r\n\r\n([^\r]*)/g)) out[m[1]] = m[2];
+    return out;
+  }
+
+  // 9MB MP4: INIT + 3 APPENDs (4MB, 4MB, 1MB) + FINALIZE.
+  const dir = makeTempDir();
+  const mp4Path = path.join(dir, 'clip.mp4');
+  const nineMB = Buffer.alloc(9 * 1024 * 1024, 0x00);
+  fs.writeFileSync(mp4Path, nineMB);
+  const mp4Client = makeFakeClient((options, postData) => {
+    const fields = fieldsOf(postData);
+    if (fields.command === 'INIT') {
+      // X answers INIT with 202 Accepted, not 200.
+      return { statusCode: 202, body: JSON.stringify({ media_id_string: '111', media_id: 111 }) };
+    }
+    if (fields.command === 'APPEND') {
+      return { statusCode: 204, body: '' };
+    }
+    if (fields.command === 'FINALIZE') {
+      return { statusCode: 200, body: JSON.stringify({ media_id_string: '111' }) };
+    }
+    throw new Error(`unexpected command ${fields.command}`);
+  });
+  const mp4Res = await uploadMedia(mp4Client, mp4Path);
+  assert.deepEqual(mp4Res, { mediaId: '111', type: 'video/mp4', category: 'tweet_video' });
+  assert.equal(mp4Client.calls.length, 5);
+  for (const c of mp4Client.calls) {
+    assert.equal(c.options.hostname, 'upload.twitter.com');
+    assert.match(c.options.headers['content-type'], /^multipart\/form-data; boundary=/);
+    assert.equal(c.options.headers['content-length'], String(c.postData.length));
+  }
+  const initFields = fieldsOf(mp4Client.calls[0].postData);
+  assert.equal(initFields.command, 'INIT');
+  assert.equal(initFields.total_bytes, String(9 * 1024 * 1024));
+  assert.equal(initFields.media_type, 'video/mp4');
+  assert.equal(initFields.media_category, 'tweet_video');
+  const appends = mp4Client.calls.slice(1, 4);
+  assert.deepEqual(
+    appends.map((c) => fieldsOf(c.postData).segment_index),
+    ['0', '1', '2']
+  );
+  // Chunk data sizes: postData length minus the multipart overhead for the
+  // same fields with an empty media part.
+  const chunkSizes = appends.map((c) => {
+    const f = fieldsOf(c.postData);
+    const overhead = buildMultipart(
+      { command: 'APPEND', media_id: '111', segment_index: f.segment_index },
+      { data: Buffer.alloc(0) }
+    ).body.length;
+    return c.postData.length - overhead;
+  });
+  assert.deepEqual(chunkSizes, [CHUNK_SIZE, CHUNK_SIZE, 1024 * 1024]);
+  assert.equal(fieldsOf(mp4Client.calls[4].postData).command, 'FINALIZE');
+  assert.equal(fieldsOf(mp4Client.calls[4].postData).media_id, '111');
+
+  // Category mapping: gif + video + webp, small files, one chunk each.
+  const gifPath = path.join(dir, 'a.gif');
+  fs.writeFileSync(gifPath, Buffer.alloc(100, 0x47));
+  const smallMp4Path = path.join(dir, 'v.mp4');
+  fs.writeFileSync(smallMp4Path, Buffer.alloc(100, 0x00));
+  const webpPath = path.join(dir, 'w.webp');
+  fs.writeFileSync(webpPath, Buffer.alloc(100, 0x52));
+  for (const [file, type, category] of [
+    [gifPath, 'image/gif', 'tweet_gif'],
+    [smallMp4Path, 'video/mp4', 'tweet_video'],
+    [webpPath, 'image/webp', 'tweet_image']
+  ]) {
+    const c = makeFakeClient((options, postData) => {
+      const f = fieldsOf(postData);
+      if (f.command === 'INIT') return { statusCode: 202, body: JSON.stringify({ media_id_string: '222' }) };
+      if (f.command === 'APPEND') return { statusCode: 204, body: '' };
+      return { statusCode: 200, body: JSON.stringify({ media_id_string: '222' }) };
+    });
+    const r = await uploadMedia(c, file);
+    assert.equal(r.type, type);
+    assert.equal(r.category, category);
+    assert.equal(c.calls.length, 3);
+  }
+
+  // Size guards reject before any request (sparse files: no disk usage).
+  for (const [name, size, pattern] of [
+    ['big.png', MAX_IMAGE_BYTES + 1, /over the X limit of 5MB/],
+    ['big.gif', MAX_GIF_BYTES + 1, /over the X limit of 15MB/],
+    ['big.mp4', MAX_VIDEO_BYTES + 1, /over the X limit of 512MB/]
+  ]) {
+    const p = path.join(dir, name);
+    fs.writeFileSync(p, Buffer.alloc(0));
+    fs.truncateSync(p, size);
+    const c = makeFakeClient(() => {
+      throw new Error('must not hit the network');
+    });
+    await assert.rejects(() => uploadMedia(c, p), pattern);
+    assert.equal(c.calls.length, 0);
+  }
+
+  // Unsupported type / missing file / empty file.
+  const bmpPath = path.join(dir, 'b.bmp');
+  fs.writeFileSync(bmpPath, Buffer.alloc(10));
+  const noNet = makeFakeClient(() => {
+    throw new Error('must not hit the network');
+  });
+  await assert.rejects(() => uploadMedia(noNet, bmpPath), /Unsupported media type "\.bmp"/);
+  await assert.rejects(() => uploadMedia(noNet, path.join(dir, 'nope.jpg')), /not found/);
+  const emptyPath = path.join(dir, 'e.png');
+  fs.writeFileSync(emptyPath, Buffer.alloc(0));
+  await assert.rejects(() => uploadMedia(noNet, emptyPath), /empty/);
+
+  // STATUS polling: FINALIZE pending -> STATUS pending -> succeeded.
+  let statusCalls = 0;
+  const pollClient = makeFakeClient((options, postData) => {
+    const f = postData ? fieldsOf(postData) : {};
+    if (options.method === 'GET' && options.path.includes('command=STATUS')) {
+      statusCalls += 1;
+      const state = statusCalls >= 2 ? 'succeeded' : 'in_progress';
+      return { statusCode: 200, body: JSON.stringify({ media_id_string: '333', processing_info: { state, check_after_secs: 0 } }) };
+    }
+    if (f.command === 'INIT') return { statusCode: 200, body: JSON.stringify({ media_id_string: '333' }) };
+    if (f.command === 'APPEND') return { statusCode: 204, body: '' };
+    return {
+      statusCode: 200,
+      body: JSON.stringify({ media_id_string: '333', processing_info: { state: 'pending', check_after_secs: 0 } })
+    };
+  });
+  const pollRes = await uploadMedia(pollClient, smallMp4Path);
+  assert.equal(pollRes.mediaId, '333');
+  assert.equal(statusCalls, 2);
+
+  // FINALIZE failed -> error surfaces with X's message.
+  const failClient = makeFakeClient((options, postData) => {
+    const f = postData ? fieldsOf(postData) : {};
+    if (f.command === 'INIT') return { statusCode: 200, body: JSON.stringify({ media_id_string: '444' }) };
+    if (f.command === 'APPEND') return { statusCode: 204, body: '' };
+    return {
+      statusCode: 200,
+      body: JSON.stringify({
+        media_id_string: '444',
+        processing_info: { state: 'failed', error: { message: 'Invalid video file', code: 1 } }
+      })
+    };
+  });
+  await assert.rejects(() => uploadMedia(failClient, smallMp4Path), /Invalid video file/);
+
+  // STATUS never succeeds -> bounded timeout after 10 polls.
+  let timeoutStatusCalls = 0;
+  const timeoutClient = makeFakeClient((options, postData) => {
+    const f = postData ? fieldsOf(postData) : {};
+    if (options.method === 'GET') {
+      timeoutStatusCalls += 1;
+      return { statusCode: 200, body: JSON.stringify({ processing_info: { state: 'in_progress', check_after_secs: 0 } }) };
+    }
+    if (f.command === 'INIT') return { statusCode: 200, body: JSON.stringify({ media_id_string: '555' }) };
+    if (f.command === 'APPEND') return { statusCode: 204, body: '' };
+    return { statusCode: 200, body: JSON.stringify({ processing_info: { state: 'pending', check_after_secs: 0 } }) };
+  });
+  await assert.rejects(() => uploadMedia(timeoutClient, smallMp4Path), /timed out after 10/);
+  assert.equal(timeoutStatusCalls, 10);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('createTweet/replyTweet attach mediaIds and uploaded media, max 4', async () => {
+  const dir = makeTempDir();
+  const client = new XUseClient({
+    authToken: 'FAKE123',
+    ct0: 'FAKECT0',
+    proxyUrl: '',
+    breakerPath: path.join(dir, 'cb.json'),
+    rateLimitPath: path.join(dir, 'rl.json')
+  });
+
+  let capturedPayload = null;
+  let uploadCalls = 0;
+  client._getHeaders = async () => ({
+    authorization: 'Bearer FAKE',
+    'x-csrf-token': 'FAKECT0',
+    cookie: 'auth_token=FAKE123; ct0=FAKECT0'
+  });
+  client._httpRequest = async (options, postData) => {
+    uploadCalls += 1;
+    const s = postData.toString('utf8');
+    const fields = {};
+    for (const m of s.matchAll(/name="([^"]+)"\r\n\r\n([^\r]*)/g)) fields[m[1]] = m[2];
+    if (fields.command === 'INIT') return { statusCode: 200, body: JSON.stringify({ media_id_string: '777' }) };
+    if (fields.command === 'APPEND') return { statusCode: 204, body: '' };
+    return { statusCode: 200, body: JSON.stringify({ media_id_string: '777' }) };
+  };
+  client._postGraphQL = async (apiPath, headers, payload) => {
+    capturedPayload = JSON.parse(payload);
+    return {
+      statusCode: 200,
+      body: JSON.stringify({
+        data: {
+          create_tweet: {
+            tweet_results: {
+              result: {
+                rest_id: '555',
+                legacy: { full_text: 'hi' },
+                core: { user_results: { result: { core: { screen_name: 'tester' } } } }
+              }
+            }
+          }
+        }
+      })
+    };
+  };
+
+  // mediaIds pass-through.
+  const res = await client.createTweet('hi', { mediaIds: ['aaa', 'bbb'] });
+  assert.equal(res.tweetId, '555');
+  assert.deepEqual(capturedPayload.variables.media.media_entities, [
+    { media_id: 'aaa', tagged_users: [] },
+    { media_id: 'bbb', tagged_users: [] }
+  ]);
+  assert.equal(capturedPayload.variables.media.possibly_sensitive, false);
+  assert.equal(uploadCalls, 0);
+
+  // Local file upload + reply keeps the reply reference.
+  const imgPath = path.join(dir, 'pic.jpg');
+  fs.writeFileSync(imgPath, Buffer.alloc(50, 0xff));
+  await client.replyTweet('123456', 'reply with pic', { media: [imgPath] });
+  assert.equal(capturedPayload.variables.reply.in_reply_to_tweet_id, '123456');
+  assert.deepEqual(capturedPayload.variables.media.media_entities, [
+    { media_id: '777', tagged_users: [] }
+  ]);
+  assert.equal(uploadCalls, 3); // INIT + APPEND + FINALIZE
+
+  // More than 4 items total is rejected before any post.
+  capturedPayload = null;
+  await assert.rejects(
+    () => client.createTweet('too many', { mediaIds: ['1', '2', '3', '4', '5'] }),
+    /at most 4/
+  );
+  assert.equal(capturedPayload, null);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('RateLimiter enforces strict pacing (waitSeconds, halt: false), window cap, concurrency, and tamper/rollback', async () => {
   const dir = makeTempDir();
   const rlPath = path.join(dir, 'rl.json');
@@ -849,6 +1427,21 @@ https.request = (opts, cb) => {
   const helpRes = spawnSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8' });
   assert.equal(helpRes.status, 0);
   assert.match(helpRes.stdout, /reset-limits/);
+
+  // getConversation must re-throw safety/halt errors during ancestor walk
+  const { getConversation } = require('../src/operations/users');
+  const haltClient = {
+    async getTweet(id) {
+      if (id === '100') return { id: '100', text: 'child', inReplyToTweetId: '99', conversationId: '99' };
+      const err = new Error('breaker tripped');
+      err.code = 'CIRCUIT_BREAKER_OPEN';
+      throw err;
+    },
+    async searchTweets() {
+      throw new Error('searchTweets should not be called after halt');
+    }
+  };
+  await assert.rejects(() => getConversation(haltClient, '100'), (e) => e.code === 'CIRCUIT_BREAKER_OPEN');
 
   fs.rmSync(dir, { recursive: true, force: true });
 });

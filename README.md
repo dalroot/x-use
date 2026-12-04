@@ -119,7 +119,8 @@ All commands accept `--json`. Default counts are shown in brackets.
 | `xuse tweets <user> [20]` | A user's original tweets |
 | `xuse reposts <user> [20]` | A user's reposts |
 | `xuse search "<query>" [20]` | Search the latest tweets |
-| `xuse read <url\|id>` | Fetch a single tweet with text, author, stats, and expanded links |
+| `xuse read <url\|id>` | Fetch a single tweet with text, author, stats, expanded links, quoted tweet (`quotedTweet`), reply-to reference (`inReplyToTweetId`) and conversation root (`conversationId`) |
+| `xuse conversation <url\|id> [n]` | Fetch a post with the chain it replies to (`ancestors`, oldest first) and all replies under the conversation root (`replies`, oldest first) |
 | `xuse home [20]` | Your Home timeline |
 | `xuse explore [20]` | The Explore feed |
 | `xuse suggest "<keyword>"` | Search autocomplete suggestions |
@@ -138,11 +139,15 @@ There is no background timer or polling loop. Nothing runs unless you invoke a c
 | Command | Description |
 |---|---|
 | `xuse tweet "<text>"` | Publish a tweet |
-| `xuse reply <id> "<text>"` | Reply to a tweet |
+| `xuse tweet "<text>" --media <file>` | Publish a tweet with attached media (repeat `--media`, max 4 files; `.jpg .jpeg .png .webp .gif .mp4 .mov`) |
+| `xuse reply <id> "<text>" [--media <file>]` | Reply to a tweet, optionally with media |
+| `xuse upload <file>` | Upload a photo/video/gif and print its `mediaId` (does not post anything; the media expires unused if never attached) |
 | `xuse thread <file.json>` | Publish a thread from a JSON array of strings |
 | `xuse like <id>` | Like a tweet |
 | `xuse retweet <id>` | Retweet a tweet |
 | `xuse delete <id>` | Delete one of your tweets |
+
+Media limits (enforced by X): images ≤ 5 MB, GIFs ≤ 15 MB, videos ≤ 512 MB. Uploads are chunked (4 MB segments) against `upload.twitter.com`; video/GIF processing is polled until it succeeds. Each upload step is a POST, so it counts toward the 15 writes / 60 min budget and the 15–30 s write pacing — a large video with many chunks can exhaust the write budget mid-upload (nothing is published in that case; retry the upload later).
 
 <details>
 <summary><b>Thread file format & pacing</b></summary>
@@ -178,6 +183,7 @@ Each tweet in a thread counts as one write. `postThread` checks your remaining 6
 | `--cookies <path>` | Cookies JSON file |
 | `--encrypt` | With `setup`: store cookies in `~/.x-use/cookies.vault` using `X_USE_KEY` |
 | `--proxy <url>` | SOCKS5 or HTTP proxy URL (`socks5h://`, `http://`, …) |
+| `--media <file>` | Attach media to `tweet`/`reply` (repeatable, max 4) |
 | `-h, --help` | Show help |
 
 ---
@@ -286,11 +292,12 @@ try {
 
 | Read | Write | Safety |
 |---|---|---|
-| `getProfile(screenName)` | `createTweet(text)` | `getRateLimitStatus()` |
-| `getUserTweets(screenName, count, cursor)` | `replyTweet(id, text)` | `getCircuitBreakerStatus()` |
+| `getProfile(screenName)` | `createTweet(text, { mediaIds, media })` | `getRateLimitStatus()` |
+| `getUserTweets(screenName, count, cursor)` | `replyTweet(id, text, { mediaIds, media })` | `getCircuitBreakerStatus()` |
 | `getUserReposts(screenName, count, cursor)` | `postThread(tweets)` | |
 | `searchTweets(query, count, product, cursor)` | `favoriteTweet(id)` | |
 | `getTweet(idOrUrl)` | `retweet(id)` | |
+| `getConversation(idOrUrl, maxReplies)` | `uploadMedia(filePath)` | |
 | `getHomeTimeline(count, cursor)` | `deleteTweet(id)` | |
 | `getExplore(count, timelineId, cursor)` | | |
 | `getNotifications(count, type, cursor)` | | |
@@ -390,7 +397,8 @@ x-use/
 │   ├── constants.js          # GraphQL query IDs and Relay/feature defaults
 │   └── operations/
 │       ├── tweets.js         # tweet, reply, thread, delete, like, retweet
-│       └── users.js          # profile, timelines, search, read, notifications
+│       ├── users.js          # profile, timelines, search, read, conversation, notifications
+│       └── media.js          # chunked photo/video/gif upload to upload.twitter.com
 ├── test/x-use.test.js        # Offline unit & CLI subprocess tests (node --test)
 ├── SKILL.md                  # Agent rulebook
 ├── SECURITY.md               # Vulnerability reporting & security model
