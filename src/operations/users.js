@@ -309,7 +309,15 @@ async function getConversation(client, tweetIdOrUrl, maxReplies = 100) {
     let parent = null;
     try {
       parent = await client.getTweet(parentId, { strict: false });
-    } catch (_) {
+    } catch (err) {
+      if (
+        err &&
+        (err.code === 'CIRCUIT_BREAKER_OPEN' ||
+          err.code === 'RATE_LIMIT_EXCEEDED' ||
+          err.code === 'PACING_WAIT')
+      ) {
+        throw err;
+      }
       break;
     }
     // getTweet returns { id, raw } with no text for deleted/protected tweets.
@@ -345,7 +353,8 @@ async function getConversation(client, tweetIdOrUrl, maxReplies = 100) {
   return { focal, ancestors, replies };
 }
 
-async function getNotifications(client, count = 40, timelineType = 'All', cursor = null) {  const json = await _fetchApiGraphQL(
+async function getNotifications(client, count = 40, timelineType = 'All', cursor = null) {
+  const json = await _fetchApiGraphQL(
     client,
     client.queryIds.NotificationsQuery,
     'notificationsQuery',

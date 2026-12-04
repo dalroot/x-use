@@ -1428,5 +1428,20 @@ https.request = (opts, cb) => {
   assert.equal(helpRes.status, 0);
   assert.match(helpRes.stdout, /reset-limits/);
 
+  // getConversation must re-throw safety/halt errors during ancestor walk
+  const { getConversation } = require('../src/operations/users');
+  const haltClient = {
+    async getTweet(id) {
+      if (id === '100') return { id: '100', text: 'child', inReplyToTweetId: '99', conversationId: '99' };
+      const err = new Error('breaker tripped');
+      err.code = 'CIRCUIT_BREAKER_OPEN';
+      throw err;
+    },
+    async searchTweets() {
+      throw new Error('searchTweets should not be called after halt');
+    }
+  };
+  await assert.rejects(() => getConversation(haltClient, '100'), (e) => e.code === 'CIRCUIT_BREAKER_OPEN');
+
   fs.rmSync(dir, { recursive: true, force: true });
 });
