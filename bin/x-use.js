@@ -27,6 +27,7 @@ Commands:
   tweet <text>              Publish a single tweet
   reply <tweetId> <text>    Reply to a tweet
   thread <file.json>        Publish a thread from a JSON array of strings
+  upload <file>             Upload a photo/video/gif, print its media_id (does not post)
   delete <tweetId>          Delete a tweet by ID
   like <tweetId>            Like/favorite a tweet
   retweet <tweetId>         Retweet a tweet
@@ -36,6 +37,7 @@ Commands:
   home [n]                  Fetch Home timeline
   explore [n]               Fetch Explore timeline
   read <url|tweetId>        Fetch a single tweet by URL or ID
+  conversation <url|id> [n] Fetch a post with its ancestors and all replies (oldest first)
   notifications [n]         Fetch notifications
   badges                    Check lightweight unread badge counts
   suggest <query>           Search typeahead suggestions
@@ -48,6 +50,7 @@ Options:
   --cookies <path>          Path to cookies JSON file (or set X_COOKIES_PATH)
   --encrypt                 Encrypt cookies into ~/.x-use/cookies.vault using X_USE_KEY
   --proxy <url>             Proxy URL (or set X_PROXY_URL / SOCKS_PROXY)
+  --media <file>            Attach media to tweet/reply (repeatable, max 4; .jpg .png .webp .gif .mp4 .mov)
   --strict                  Halt immediately instead of waiting if pacing gap is not met
   --json                    Output structured JSON for AI agents
   -h, --help                Show help
@@ -56,7 +59,7 @@ Options:
 
 function parseArgs(argv) {
   const positionals = [];
-  const flags = { json: false, cookies: null, proxy: null, encrypt: false, strict: false };
+  const flags = { json: false, cookies: null, proxy: null, encrypt: false, strict: false, media: [] };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -65,6 +68,7 @@ function parseArgs(argv) {
     else if (arg === '--strict') flags.strict = true;
     else if (arg === '--cookies' && argv[i + 1]) flags.cookies = argv[++i];
     else if (arg === '--proxy' && argv[i + 1]) flags.proxy = argv[++i];
+    else if (arg === '--media' && argv[i + 1]) flags.media.push(argv[++i]);
     else if (arg === '-h' || arg === '--help') flags.help = true;
     else positionals.push(arg);
   }
@@ -266,13 +270,17 @@ async function runInteractiveMenu(baseFlags) {
         break;
       case 'tweet':
         if (!args[0]) throw new Error('Missing <text>');
-        result = await client.createTweet(args.join(' '));
+        result = await client.createTweet(args.join(' '), flags.media.length ? { media: flags.media } : undefined);
         delete result.raw;
         break;
       case 'reply':
         if (!args[0] || !args[1]) throw new Error('Usage: xuse reply <tweetId> <text>');
-        result = await client.replyTweet(args[0], args.slice(1).join(' '));
+        result = await client.replyTweet(args[0], args.slice(1).join(' '), flags.media.length ? { media: flags.media } : undefined);
         delete result.raw;
+        break;
+      case 'upload':
+        if (!args[0]) throw new Error('Missing <file>');
+        result = await client.uploadMedia(args[0]);
         break;
       case 'thread': {
         if (!args[0]) throw new Error('Missing <file.json>');
@@ -314,6 +322,10 @@ async function runInteractiveMenu(baseFlags) {
       case 'read':
         if (!args[0]) throw new Error('Missing <tweetId>');
         result = await client.getTweet(args[0]);
+        break;
+      case 'conversation':
+        if (!args[0]) throw new Error('Missing <tweetId>');
+        result = await client.getConversation(args[0], Number(args[1]) || 100);
         break;
       case 'notifications':
         result = await client.getNotifications(Number(args[0]) || 40);

@@ -10,7 +10,7 @@
     "agent-x-use": "./bin/x-use.js"
   },
   "scripts": {
-    "test": "node --check src/index.js src/client.js src/constants.js src/auth.js src/circuit_breaker.js src/rate_limiter.js src/transport.js src/operations/tweets.js src/operations/users.js bin/x-use.js && node --test test/x-use.test.js"
+    "test": "node --check src/index.js src/client.js src/constants.js src/auth.js src/circuit_breaker.js src/rate_limiter.js src/transport.js src/operations/tweets.js src/operations/users.js src/operations/media.js bin/x-use.js && node --test test/x-use.test.js"
   },
   "keywords": [
     "twitter",
