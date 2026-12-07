@@ -1447,3 +1447,42 @@ https.request = (opts, cb) => {
 
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('reset-breaker --yes resets a tripped breaker non-interactively and audits the reset', () => {
+  const { spawnSync } = require('child_process');
+  const cliPath = path.join(__dirname, '..', 'bin', 'x-use.js');
+  const dir = makeTempDir();
+  const breakerPath = path.join(dir, '.x-use', 'circuit_breaker.json');
+
+  // Trip the breaker at the temp HOME the CLI will read.
+  const breaker = new CircuitBreaker({ filePath: breakerPath });
+  breaker.recordFailure('connect ECONNREFUSED 127.0.0.1:10808');
+  breaker.recordFailure('connect ECONNREFUSED 127.0.0.1:10808');
+  assert.equal(breaker.getStatus().tripped, true);
+
+  // Without --yes, a non-TTY --json reset is still refused.
+  const refused = spawnSync(process.execPath, [cliPath, 'reset-breaker', '--json'], {
+    input: '',
+    encoding: 'utf8',
+    env: { ...process.env, HOME: dir }
+  });
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /Refusing to reset/);
+  assert.equal(new CircuitBreaker({ filePath: breakerPath }).getStatus().tripped, true);
+
+  // With --yes (+ --reason), the same non-TTY invocation resets and audits.
+  const reset = spawnSync(process.execPath, [cliPath, 'reset-breaker', '--yes', '--reason', 'tunnel fixed, user ordered reset', '--json'], {
+    input: '',
+    encoding: 'utf8',
+    env: { ...process.env, HOME: dir }
+  });
+  assert.equal(reset.status, 0, reset.stderr);
+  const body = JSON.parse(reset.stdout);
+  assert.equal(body.ok, true);
+  assert.equal(body.data.tripped, false);
+  assert.equal(body.data.lastReset.by, 'agent --yes');
+  assert.equal(body.data.lastReset.reason, 'tunnel fixed, user ordered reset');
+  assert.ok(body.data.lastReset.at);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
