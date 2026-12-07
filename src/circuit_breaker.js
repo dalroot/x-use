@@ -128,7 +128,7 @@ class CircuitBreaker {
     });
   }
 
-  reset() {
+  reset({ by = 'human', reason = null } = {}) {
     const prev = fs.existsSync(this.filePath)
       ? (() => {
           try {
@@ -143,7 +143,12 @@ class CircuitBreaker {
       tripped: false,
       lastError: null,
       lastErrorAt: null,
-      lastSuccessAt: prev.lastSuccessAt || null
+      lastSuccessAt: prev.lastSuccessAt || null,
+      lastReset: {
+        at: new Date().toISOString(),
+        by: String(by || 'human'),
+        reason: reason === null || reason === undefined ? null : String(reason)
+      }
     });
   }
 }

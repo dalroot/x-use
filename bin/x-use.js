@@ -42,7 +42,7 @@ Commands:
   badges                    Check lightweight unread badge counts
   suggest <query>           Search typeahead suggestions
   breaker                   Show 2-error safety circuit breaker status
-  reset-breaker             Reset tripped safety circuit breaker (TTY only)
+  reset-breaker             Reset tripped safety circuit breaker (TTY, or --yes with explicit user approval)
   limits                    Show persistent rate-limit ledger & last eventId
   reset-limits              Reset rate-limit window counters & cooldown (TTY only)
 
@@ -54,6 +54,8 @@ Options:
   --media-id <id>           Attach an already-uploaded media_id to tweet/reply (repeatable, max 4 total with --media)
   --quote <tweetId>         Quote a tweet with tweet/reply (CreateTweet attachment_url)
   --strict                  Halt immediately instead of waiting if pacing gap is not met
+  --yes                     Explicit non-interactive confirmation (reset-breaker only; agent use requires the user's explicit order/approval for that reset)
+  --reason <text>           Reason for a --yes reset, recorded in the breaker state as an audit trail
   --json                    Output structured JSON for AI agents
   -h, --help                Show help
 `);
@@ -61,13 +63,15 @@ Options:
 
 function parseArgs(argv) {
   const positionals = [];
-  const flags = { json: false, cookies: null, proxy: null, encrypt: false, strict: false, media: [], mediaIds: [], quote: null };
+  const flags = { json: false, cookies: null, proxy: null, encrypt: false, strict: false, media: [], mediaIds: [], quote: null, yes: false, reason: null };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--json') flags.json = true;
     else if (arg === '--encrypt') flags.encrypt = true;
     else if (arg === '--strict') flags.strict = true;
+    else if (arg === '--yes') flags.yes = true;
+    else if (arg === '--reason' && argv[i + 1]) flags.reason = argv[++i];
     else if (arg === '--cookies' && argv[i + 1]) flags.cookies = argv[++i];
     else if (arg === '--proxy' && argv[i + 1]) flags.proxy = argv[++i];
     else if (arg === '--media' && argv[i + 1]) flags.media.push(argv[++i]);
@@ -249,13 +253,19 @@ async function runInteractiveMenu(baseFlags) {
       return;
     }
     if (command === 'reset-breaker') {
-      if (!process.stdin.isTTY || flags.json) {
+      // --yes is the agent path: it lifts the TTY/--json refusal, but only
+      // when the user explicitly ordered or approved this reset. The agent
+      // must never pass --yes on its own, and must record why (--reason).
+      if ((!process.stdin.isTTY || flags.json) && !flags.yes) {
         throw new Error(
-          'Refusing to reset circuit breaker in non-interactive or --json mode. A human must run "xuse reset-breaker" in a terminal.'
+          'Refusing to reset circuit breaker in non-interactive or --json mode. A human must run "xuse reset-breaker" in a terminal, or an agent may run "xuse reset-breaker --yes --reason <why>" only with the user\'s explicit order/approval for that reset.'
         );
       }
-      const result = new CircuitBreaker().reset();
-      console.log(result);
+      const result = new CircuitBreaker().reset({
+        by: flags.yes ? 'agent --yes' : 'human',
+        reason: flags.reason
+      });
+      console.log(flags.json ? JSON.stringify({ ok: true, data: result }, null, 2) : result);
       return;
     }
     if (command === 'limits') {
