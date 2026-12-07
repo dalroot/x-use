@@ -142,12 +142,16 @@ There is no background timer or polling loop. Nothing runs unless you invoke a c
 | `xuse tweet "<text>" --media <file>` | Publish a tweet with attached media (repeat `--media`, max 4 files; `.jpg .jpeg .png .webp .gif .mp4 .mov`) |
 | `xuse reply <id> "<text>" [--media <file>]` | Reply to a tweet, optionally with media |
 | `xuse upload <file>` | Upload a photo/video/gif and print its `mediaId` (does not post anything; the media expires unused if never attached) |
+| `xuse tweet "<text>" --media-id <id>` | Publish a tweet with already-uploaded media (repeat `--media-id`, max 4 total with `--media`; see the two-step flow below) |
+| `xuse tweet "<text>" --quote <id>` | Quote a tweet, optionally with `--media-id` photos |
 | `xuse thread <file.json>` | Publish a thread from a JSON array of strings |
 | `xuse like <id>` | Like a tweet |
 | `xuse retweet <id>` | Retweet a tweet |
 | `xuse delete <id>` | Delete one of your tweets |
 
 Media limits (enforced by X): images ≤ 5 MB, GIFs ≤ 15 MB, videos ≤ 512 MB. Uploads are chunked (4 MB segments) against `upload.twitter.com`; video/GIF processing is polled until it succeeds. Each upload step is a POST, so it counts toward the 15 writes / 60 min budget and the 15–30 s write pacing — a large video with many chunks can exhaust the write budget mid-upload (nothing is published in that case; retry the upload later).
+
+Two-step media flow: one-shot `--media` uploads and posts ~3 s apart, which trips the 15–30 s pacing guard — instead run `xuse upload <file>` (prints a `mediaId`), wait 15–30 s, then `xuse tweet "<text>" --media-id <id>`. Quoting works the same way: `--quote <tweetId>` attaches the quoted tweet via CreateTweet `attachment_url`; the `attachment: { quote_tweet_id }` shape is silently ignored by the endpoint — do not use it.
 
 <details>
 <summary><b>Thread file format & pacing</b></summary>
@@ -184,6 +188,8 @@ Each tweet in a thread counts as one write. `postThread` checks your remaining 6
 | `--encrypt` | With `setup`: store cookies in `~/.x-use/cookies.vault` using `X_USE_KEY` |
 | `--proxy <url>` | SOCKS5 or HTTP proxy URL (`socks5h://`, `http://`, …) |
 | `--media <file>` | Attach media to `tweet`/`reply` (repeatable, max 4) |
+| `--media-id <id>` | Attach an already-uploaded media_id to `tweet`/`reply` (repeatable, max 4 total with `--media`) |
+| `--quote <tweetId>` | Quote a tweet with `tweet`/`reply` (via CreateTweet `attachment_url`) |
 | `-h, --help` | Show help |
 
 ---

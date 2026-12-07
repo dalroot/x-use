@@ -51,6 +51,8 @@ Options:
   --encrypt                 Encrypt cookies into ~/.x-use/cookies.vault using X_USE_KEY
   --proxy <url>             Proxy URL (or set X_PROXY_URL / SOCKS_PROXY)
   --media <file>            Attach media to tweet/reply (repeatable, max 4; .jpg .png .webp .gif .mp4 .mov)
+  --media-id <id>           Attach an already-uploaded media_id to tweet/reply (repeatable, max 4 total with --media)
+  --quote <tweetId>         Quote a tweet with tweet/reply (CreateTweet attachment_url)
   --strict                  Halt immediately instead of waiting if pacing gap is not met
   --json                    Output structured JSON for AI agents
   -h, --help                Show help
@@ -59,7 +61,7 @@ Options:
 
 function parseArgs(argv) {
   const positionals = [];
-  const flags = { json: false, cookies: null, proxy: null, encrypt: false, strict: false, media: [] };
+  const flags = { json: false, cookies: null, proxy: null, encrypt: false, strict: false, media: [], mediaIds: [], quote: null };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -69,10 +71,31 @@ function parseArgs(argv) {
     else if (arg === '--cookies' && argv[i + 1]) flags.cookies = argv[++i];
     else if (arg === '--proxy' && argv[i + 1]) flags.proxy = argv[++i];
     else if (arg === '--media' && argv[i + 1]) flags.media.push(argv[++i]);
+    else if (arg === '--media-id' && argv[i + 1]) flags.mediaIds.push(argv[++i]);
+    else if (arg === '--quote' && argv[i + 1]) flags.quote = argv[++i];
     else if (arg === '-h' || arg === '--help') flags.help = true;
     else positionals.push(arg);
   }
   return { command: positionals[0], args: positionals.slice(1), flags };
+}
+
+// Combine --media file paths and --media-id ids into one options object for
+// createTweet/replyTweet (SDK resolves both, max 4 total). Returns undefined
+// when no media was given, so calls without media are unchanged.
+// --quote attaches a tweet as a quote via CreateTweet `attachment_url`
+// (the quoted tweet's URL — X resolves the quote from it; the
+// `attachment: { quote_tweet_id }` shape is silently ignored by the
+// endpoint, verified live 2026-12-07). The id is validated here, before
+// any network call, so a bad id never spends a write.
+function mediaOptions(flags) {
+  const opts = {};
+  if (flags.media.length) opts.media = flags.media;
+  if (flags.mediaIds.length) opts.mediaIds = flags.mediaIds;
+  if (flags.quote) {
+    if (!/^\d{5,}$/.test(flags.quote)) throw new Error('--quote expects a numeric tweet id.');
+    opts.variables = { attachment_url: `https://twitter.com/twitter/status/${flags.quote}` };
+  }
+  return Object.keys(opts).length ? opts : undefined;
 }
 
 function ask(rl, prompt) {
@@ -270,12 +293,12 @@ async function runInteractiveMenu(baseFlags) {
         break;
       case 'tweet':
         if (!args[0]) throw new Error('Missing <text>');
-        result = await client.createTweet(args.join(' '), flags.media.length ? { media: flags.media } : undefined);
+        result = await client.createTweet(args.join(' '), mediaOptions(flags));
         delete result.raw;
         break;
       case 'reply':
         if (!args[0] || !args[1]) throw new Error('Usage: xuse reply <tweetId> <text>');
-        result = await client.replyTweet(args[0], args.slice(1).join(' '), flags.media.length ? { media: flags.media } : undefined);
+        result = await client.replyTweet(args[0], args.slice(1).join(' '), mediaOptions(flags));
         delete result.raw;
         break;
       case 'upload':

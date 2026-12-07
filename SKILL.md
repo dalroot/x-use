@@ -108,5 +108,18 @@ xuse upload ./photo.jpg --json
 # Attach media to a tweet/reply (repeat --media, max 4 files)
 xuse tweet "Caption here" --media ./photo.jpg --media ./clip.mp4 --json
 xuse reply <tweet_id> "Reply text" --media ./photo.jpg --json
+
+# Two-step flow (avoids the pacing gap between upload and post — one-shot
+# --media uploads and posts ~3s apart, which trips the 15–30s pacing guard):
+xuse upload ./photo.jpg --json   # prints mediaId, nothing is posted
+# wait 15–30s, then attach the already-uploaded id (repeatable, max 4 total with --media):
+xuse tweet "Caption here" --media-id <mediaId> --json
+xuse reply <tweet_id> "Reply text" --media-id <mediaId> --json
+
+# Quote a tweet (added 2026-12-07): --quote <tweetId> attaches the quoted
+# tweet via CreateTweet `attachment_url`. The `attachment: {quote_tweet_id}`
+# shape is silently ignored by the endpoint — do not use it. Works with
+# --media-id for photos:
+xuse tweet "Comment here" --quote <tweetId> --media-id <mediaId> --json
 ```
 Limits: images ≤ 5 MB (`.jpg .jpeg .png .webp`), GIFs ≤ 15 MB, videos ≤ 512 MB (`.mp4 .mov`). Each upload step counts as a write (15 / 60 min budget, 15–30 s pacing), so a large video can exhaust the write budget mid-upload — nothing is published in that case; retry the upload later. Uploaded media that is never attached simply expires.

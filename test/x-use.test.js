@@ -312,7 +312,7 @@ test('normalizeTweetResult includes quoted tweets (x-web and legacy) and reply-t
   assert.equal(xwebReplyNormalized.conversationId, '2128912334773235792');
 });
 
-test('CLI --help lists conversation, upload and --media', () => {
+test('CLI --help lists conversation, upload, --media, --media-id and --quote', () => {
   const { spawnSync } = require('child_process');
   const cliPath = path.join(__dirname, '..', 'bin', 'x-use.js');
   const res = spawnSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8' });
@@ -320,6 +320,8 @@ test('CLI --help lists conversation, upload and --media', () => {
   assert.match(res.stdout, /conversation <url\|id>/);
   assert.match(res.stdout, /upload <file>/);
   assert.match(res.stdout, /--media <file>/);
+  assert.match(res.stdout, /--media-id <id>/);
+  assert.match(res.stdout, /--quote <tweetId>/);
 });
 
 test('getConversation returns focal, ancestors oldest-first, and replies oldest-first', async () => {
