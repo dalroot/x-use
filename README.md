@@ -175,7 +175,7 @@ Each tweet in a thread counts as one write. `postThread` checks your remaining 6
 | `xuse limits` | Remaining read/write budget, cooldown, and the latest `eventId` |
 | `xuse breaker` | Circuit breaker status and the last error |
 | `xuse reset-breaker` | Re-enable requests (human TTY, or `--yes --reason "<why>"` with the user's explicit order/approval for that reset) |
-| `xuse reset-limits` | Reset window counters/cooldown (**human TTY only** — rejected in `--json` / non-TTY) |
+| `xuse reset-limits` | Reset window counters/cooldown (human TTY, or `--yes --reason "<why>"` with the user's explicit order/approval for that reset) |
 | `xuse setup` | Save cookies path / encrypted vault and proxy to `~/.x-use/config.json` |
 
 ### Options
