@@ -24,6 +24,9 @@ Commands:
   setup                     Save cookies path / tokens / proxy to ~/.x-use/config.json
   check                     Verify cookie/session connectivity
   profile <username>        Fetch public profile metadata
+  update-profile            Change display name / bio / location / website (--name, --bio, --location, --url)
+  avatar <image-file>       Change profile photo (.jpg .png .gif, under 700KB)
+  banner <image-file>       Change profile banner (.jpg .png .gif, under 5MB; 1500x500 recommended)
   tweet <text>              Publish a single tweet
   reply <tweetId> <text>    Reply to a tweet
   thread <file.json>        Publish a thread from a JSON array of strings
@@ -53,6 +56,10 @@ Options:
   --media <file>            Attach media to tweet/reply (repeatable, max 4; .jpg .png .webp .gif .mp4 .mov)
   --media-id <id>           Attach an already-uploaded media_id to tweet/reply (repeatable, max 4 total with --media)
   --quote <tweetId>         Quote a tweet with tweet/reply (CreateTweet attachment_url)
+  --name <text>             New display name for update-profile (max 50 chars)
+  --bio <text>              New bio for update-profile (max 160 chars; no < > &)
+  --location <text>         New location for update-profile (max 30 chars)
+  --url <text>              New website for update-profile (max 100 chars)
   --strict                  Halt immediately instead of waiting if pacing gap is not met
   --yes                     Explicit non-interactive confirmation (reset-breaker / reset-limits; agent use requires the user's explicit order/approval for that reset)
   --reason <text>           Reason for a --yes reset, recorded in the breaker / rate-limit state as an audit trail
@@ -63,7 +70,7 @@ Options:
 
 function parseArgs(argv) {
   const positionals = [];
-  const flags = { json: false, cookies: null, proxy: null, encrypt: false, strict: false, media: [], mediaIds: [], quote: null, yes: false, reason: null };
+  const flags = { json: false, cookies: null, proxy: null, encrypt: false, strict: false, media: [], mediaIds: [], quote: null, yes: false, reason: null, name: undefined, bio: undefined, location: undefined, url: undefined };
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -77,6 +84,10 @@ function parseArgs(argv) {
     else if (arg === '--media' && argv[i + 1]) flags.media.push(argv[++i]);
     else if (arg === '--media-id' && argv[i + 1]) flags.mediaIds.push(argv[++i]);
     else if (arg === '--quote' && argv[i + 1]) flags.quote = argv[++i];
+    else if (arg === '--name' && argv[i + 1] !== undefined) flags.name = argv[++i];
+    else if (arg === '--bio' && argv[i + 1] !== undefined) flags.bio = argv[++i];
+    else if (arg === '--location' && argv[i + 1] !== undefined) flags.location = argv[++i];
+    else if (arg === '--url' && argv[i + 1] !== undefined) flags.url = argv[++i];
     else if (arg === '-h' || arg === '--help') flags.help = true;
     else positionals.push(arg);
   }
@@ -305,6 +316,32 @@ async function runInteractiveMenu(baseFlags) {
       case 'profile':
         if (!args[0]) throw new Error('Missing <username>');
         result = await client.getProfile(args[0]);
+        delete result.raw;
+        break;
+      case 'update-profile': {
+        // Only flags actually passed are sent; the 1.1 endpoint leaves the
+        // rest unchanged. An explicitly empty --bio/--location/--url clears
+        // that field. Validation happens before any network call.
+        const fields = {};
+        if (flags.name !== undefined) fields.name = flags.name;
+        if (flags.bio !== undefined) fields.bio = flags.bio;
+        if (flags.location !== undefined) fields.location = flags.location;
+        if (flags.url !== undefined) fields.url = flags.url;
+        if (Object.keys(fields).length === 0) {
+          throw new Error('Nothing to update: pass at least one of --name, --bio, --location, --url.');
+        }
+        result = await client.updateProfile(fields);
+        delete result.raw;
+        break;
+      }
+      case 'avatar':
+        if (!args[0]) throw new Error('Missing <image-file>');
+        result = await client.updateProfileImage(args[0]);
+        delete result.raw;
+        break;
+      case 'banner':
+        if (!args[0]) throw new Error('Missing <image-file>');
+        result = await client.updateProfileBanner(args[0]);
         delete result.raw;
         break;
       case 'tweet':
