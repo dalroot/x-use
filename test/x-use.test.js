@@ -1486,3 +1486,213 @@ test('reset-breaker --yes resets a tripped breaker non-interactively and audits 
 
   fs.rmSync(dir, { recursive: true, force: true });
 });
+test('updateProfile validates name/bio/location/url limits before any request', () => {
+  const {
+    validateProfileFields,
+    MAX_NAME_CHARS,
+    MAX_BIO_CHARS,
+    MAX_LOCATION_CHARS,
+    MAX_URL_CHARS
+  } = require('../src/operations/profile');
+
+  assert.throws(() => validateProfileFields({}), /at least one/);
+  assert.throws(() => validateProfileFields({ name: '' }), /non-empty/);
+  assert.throws(
+    () => validateProfileFields({ name: 'x'.repeat(MAX_NAME_CHARS + 1) }),
+    /over the X limit of 50/
+  );
+  assert.throws(
+    () => validateProfileFields({ bio: 'x'.repeat(MAX_BIO_CHARS + 1) }),
+    /over the X limit of 160/
+  );
+  for (const bad of ['a<b', 'a>b', 'a&b']) {
+    assert.throws(() => validateProfileFields({ bio: bad }), /cannot contain/);
+  }
+  assert.throws(
+    () => validateProfileFields({ location: 'x'.repeat(MAX_LOCATION_CHARS + 1) }),
+    /over the X limit of 30/
+  );
+  assert.throws(
+    () => validateProfileFields({ url: 'x'.repeat(MAX_URL_CHARS + 1) }),
+    /over the X limit of 100/
+  );
+
+  // Valid partials pass; an explicitly empty bio clears the field.
+  assert.deepEqual(validateProfileFields({ name: 'میوز فارسی' }), { name: 'میوز فارسی' });
+  assert.deepEqual(validateProfileFields({ bio: '' }), { bio: '' });
+  assert.deepEqual(
+    validateProfileFields({ name: 'A', bio: 'B', location: 'C', url: 'https://x.com' }),
+    { name: 'A', bio: 'B', location: 'C', url: 'https://x.com' }
+  );
+});
+
+test('updateProfile/avatar/banner post form-encoded 1.1 requests and normalize the user object', async () => {
+  const dir = makeTempDir();
+  const client = new XUseClient({
+    authToken: 'FAKE123',
+    ct0: 'FAKECT0',
+    proxyUrl: '',
+    breakerPath: path.join(dir, 'cb.json'),
+    rateLimitPath: path.join(dir, 'rl.json')
+  });
+
+  let captured = null;
+  let httpCalls = 0;
+  client._getHeaders = async () => ({
+    authorization: 'Bearer FAKE',
+    'x-csrf-token': 'FAKECT0',
+    cookie: 'auth_token=FAKE123; ct0=FAKECT0'
+  });
+  client._httpRequest = async (options, postData) => {
+    captured = { options, postData };
+    httpCalls += 1;
+    // update_profile_banner.json answers 200 with an empty body.
+    if (options.path.includes('update_profile_banner')) {
+      return { statusCode: 200, headers: {}, body: '' };
+    }
+    return {
+      statusCode: 200,
+      headers: {},
+      body: JSON.stringify({
+        id_str: '2126348053024247808',
+        name: 'میوز فارسی',
+        screen_name: 'musepersian',
+        description: 'bio جدید',
+        location: 'تهران',
+        url: 'https://example.com',
+        entities: { url: { urls: [{ expanded_url: 'https://example.com' }] } },
+        profile_image_url_https: 'https://pbs.twimg.com/profile_images/x.jpg',
+        profile_banner_url: 'https://pbs.twimg.com/profile_banners/x.jpg',
+        followers_count: 130,
+        friends_count: 17,
+        statuses_count: 229
+      })
+    };
+  };
+
+  // update-profile: only passed fields are sent, bio maps to description.
+  const res = await client.updateProfile({ name: 'میوز فارسی', bio: 'bio جدید', url: 'https://example.com' });
+  assert.equal(captured.options.hostname, 'x.com');
+  assert.equal(captured.options.path, '/i/api/1.1/account/update_profile.json');
+  assert.equal(captured.options.method, 'POST');
+  assert.equal(captured.options.operationName, 'UpdateProfile');
+  assert.equal(captured.options.headers['content-type'], 'application/x-www-form-urlencoded');
+  assert.equal(captured.options.headers['content-length'], String(Buffer.byteLength(captured.postData)));
+  const params = new URLSearchParams(captured.postData);
+  assert.equal(params.get('name'), 'میوز فارسی');
+  assert.equal(params.get('description'), 'bio جدید');
+  assert.equal(params.get('url'), 'https://example.com');
+  assert.equal(params.get('location'), null); // unpassed fields are not sent
+  assert.equal(res.screenName, 'musepersian');
+  assert.equal(res.bio, 'bio جدید');
+  assert.equal(res.location, 'تهران');
+  assert.equal(res.website, 'https://example.com');
+  assert.equal(res.followersCount, 130);
+  assert.equal(res.avatar, 'https://pbs.twimg.com/profile_images/x.jpg');
+  assert.equal(res.banner, 'https://pbs.twimg.com/profile_banners/x.jpg');
+
+  // avatar: base64 image param + include_entities/skip_status.
+  const pngPath = path.join(dir, 'avatar.png');
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  fs.writeFileSync(pngPath, pngBytes);
+  const imgRes = await client.updateProfileImage(pngPath);
+  assert.equal(captured.options.path, '/i/api/1.1/account/update_profile_image.json');
+  const imgParams = new URLSearchParams(captured.postData);
+  assert.equal(imgParams.get('image'), pngBytes.toString('base64'));
+  assert.equal(imgParams.get('include_entities'), 'false');
+  assert.equal(imgParams.get('skip_status'), 'true');
+  assert.equal(imgRes.screenName, 'musepersian');
+
+  // banner: base64 banner param; empty 200 body -> { ok: true }.
+  const bannerRes = await client.updateProfileBanner(pngPath);
+  assert.equal(captured.options.path, '/i/api/1.1/account/update_profile_banner.json');
+  const bannerParams = new URLSearchParams(captured.postData);
+  assert.equal(bannerParams.get('banner'), pngBytes.toString('base64'));
+  assert.deepEqual(bannerRes, { ok: true });
+
+  // Size guards reject before any request (sparse files: no disk usage).
+  const { MAX_AVATAR_BYTES, MAX_BANNER_BYTES } = require('../src/operations/profile');
+  assert.equal(httpCalls, 3);
+  const bigAvatar = path.join(dir, 'big.png');
+  fs.writeFileSync(bigAvatar, Buffer.alloc(0));
+  fs.truncateSync(bigAvatar, MAX_AVATAR_BYTES + 1);
+  await assert.rejects(() => client.updateProfileImage(bigAvatar), /over the X limit of 700KB/);
+  const bigBanner = path.join(dir, 'big-banner.png');
+  fs.writeFileSync(bigBanner, Buffer.alloc(0));
+  fs.truncateSync(bigBanner, MAX_BANNER_BYTES + 1);
+  await assert.rejects(() => client.updateProfileBanner(bigBanner), /over the X limit of 5120KB/);
+  assert.equal(httpCalls, 3); // guards rejected before any request
+
+  // Unsupported type / missing file / empty file.
+  const bmpPath = path.join(dir, 'b.bmp');
+  fs.writeFileSync(bmpPath, Buffer.alloc(10));
+  await assert.rejects(() => client.updateProfileImage(bmpPath), /Unsupported profile image type "\.bmp"/);
+  await assert.rejects(() => client.updateProfileImage(path.join(dir, 'nope.jpg')), /not found/);
+  const emptyPath = path.join(dir, 'e.png');
+  fs.writeFileSync(emptyPath, Buffer.alloc(0));
+  await assert.rejects(() => client.updateProfileImage(emptyPath), /empty/);
+  assert.equal(httpCalls, 3);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('updateProfile surfaces X error 120 without tripping, and 401 trips the breaker', async () => {
+  const dir = makeTempDir();
+  const client = new XUseClient({
+    authToken: 'FAKE123',
+    ct0: 'FAKECT0',
+    proxyUrl: '',
+    breakerPath: path.join(dir, 'cb.json'),
+    rateLimitPath: path.join(dir, 'rl.json')
+  });
+  client._getHeaders = async () => ({
+    authorization: 'Bearer FAKE',
+    'x-csrf-token': 'FAKECT0',
+    cookie: 'auth_token=FAKE123; ct0=FAKECT0'
+  });
+
+  client._httpRequest = async () => ({
+    statusCode: 400,
+    headers: {},
+    body: JSON.stringify({ errors: [{ code: 120, message: 'Bio cannot contain <, > or &.' }] })
+  });
+  await assert.rejects(() => client.updateProfile({ bio: 'ok bio' }), /Bio cannot contain/);
+  assert.equal(client.getCircuitBreakerStatus().tripped, false);
+  assert.equal(client.getCircuitBreakerStatus().consecutiveErrors, 1);
+
+  client._httpRequest = async () => ({ statusCode: 401, headers: {}, body: 'Unauthorized' });
+  await assert.rejects(
+    () => client.updateProfile({ name: 'x' }),
+    (err) => err.code === 'CIRCUIT_BREAKER_TRIPPED' && err.halt === true
+  );
+  assert.equal(client.getCircuitBreakerStatus().tripped, true);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('CLI --help lists update-profile, avatar, banner and the profile flags', () => {
+  const { spawnSync } = require('child_process');
+  const cliPath = path.join(__dirname, '..', 'bin', 'x-use.js');
+  const res = spawnSync(process.execPath, [cliPath, '--help'], { encoding: 'utf8' });
+  assert.equal(res.status, 0);
+  assert.match(res.stdout, /update-profile/);
+  assert.match(res.stdout, /avatar <image-file>/);
+  assert.match(res.stdout, /banner <image-file>/);
+  assert.match(res.stdout, /--name <text>/);
+  assert.match(res.stdout, /--bio <text>/);
+  assert.match(res.stdout, /--location <text>/);
+  assert.match(res.stdout, /--url <text>/);
+});
+
+test('CLI update-profile with no flags exits 1 without a network call', () => {
+  const { spawnSync } = require('child_process');
+  const dir = makeTempDir();
+  const cliPath = path.join(__dirname, '..', 'bin', 'x-use.js');
+  const res = spawnSync(process.execPath, [cliPath, 'update-profile', '--json'], {
+    encoding: 'utf8',
+    env: { ...process.env, HOME: dir }
+  });
+  assert.equal(res.status, 1);
+  assert.match(res.stderr, /Nothing to update/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

@@ -35,7 +35,7 @@ Optional proxy:
   - `0` = success, `1` = general error, `2` = rate-limit quota exhausted (`halt: true`), `3` = circuit breaker tripped (`halt: true`), `4` = short pacing wait (`halt: false`, `pacingWait: true`).
   - If `--json` returns `"halt": true` (`"circuitBreakerTripped": true` or `"rateLimitExceeded": true`), you MUST **STOP immediately**, NEVER retry or bypass, and report the exact `error` (and `retryAfterSeconds` if present) to the user.
   - **NEVER** inspect, edit, or delete `~/.x-use/` state files by hand. Resetting the breaker is done only through the CLI, and an agent may do it only with the user's explicit order/approval for that reset, via `xuse reset-breaker --yes --reason "<why>"` — never silently, never speculatively, and only after the cause is fixed and verified (e.g. the tunnel is back up). The reset is recorded in the breaker state (`lastReset: { at, by: "agent --yes", reason }`). Without `--yes`, non-TTY/`--json` resets are still refused. `reset-limits` has no agent path: only a human user can reset rate limits from an interactive terminal.
-  - **Write Confirmation Rule:** Read operations are safe for autonomous execution; write operations (`tweet`, `reply`, `thread`, `like`, `retweet`, `delete`) MUST only be executed with explicit user confirmation.
+  - **Write Confirmation Rule:** Read operations are safe for autonomous execution; write operations (`tweet`, `reply`, `thread`, `like`, `retweet`, `delete`, `update-profile`, `avatar`, `banner`) MUST only be executed with explicit user confirmation.
   ```bash
   xuse limits --json
   xuse breaker --json
@@ -99,6 +99,21 @@ xuse like <tweet_id> --json
 xuse retweet <tweet_id> --json
 xuse delete <tweet_id> --json
 ```
+
+### Profile Editing (Require explicit user confirmation; never auto-retried)
+```bash
+# Change display name, bio, location and/or website. Only the fields you
+# pass are changed; the rest stay as they are. An explicitly empty
+# --bio / --location / --url clears that field.
+xuse update-profile --name "میوز فارسی" --bio "New bio" --json
+xuse update-profile --location "Tehran" --json
+
+# Change profile photo / banner from a local image file.
+xuse avatar ./photo.jpg --json
+xuse banner ./banner.jpg --json
+```
+How it works: profile edits use X's 1.1 REST endpoints on the web client's own `x.com/i/api/1.1/` path (`account/update_profile.json`, `account/update_profile_image.json`, `account/update_profile_banner.json`) with the same cookie session as tweets — no GraphQL mutation, no queryId to go stale, no OAuth. Each command is one POST, so it counts toward the 15 writes / 60 min budget and the 15–30 s write pacing like any other write. A network drop mid-write is ambiguous exactly like a tweet: verify on X before repeating.
+Limits (enforced before any request, so a bad value never spends write budget): name ≤ 50 chars (non-empty); bio ≤ 160 chars and no `<`, `>` or `&` (X rejects them with error code 120); location ≤ 30 chars; website ≤ 100 chars. Avatar: `.jpg` `.jpeg` `.png` `.gif` under 700 KB (X scales images wider than 400 px down; animated GIFs become a static first frame). Banner: `.jpg` `.jpeg` `.png` `.gif` under 5 MB (1500x500 recommended). The banner endpoint answers 200 with an empty body on success.
 
 ### Media Upload (No post until you attach it to a tweet)
 ```bash

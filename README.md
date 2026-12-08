@@ -148,6 +148,11 @@ There is no background timer or polling loop. Nothing runs unless you invoke a c
 | `xuse like <id>` | Like a tweet |
 | `xuse retweet <id>` | Retweet a tweet |
 | `xuse delete <id>` | Delete one of your tweets |
+| `xuse update-profile [--name "..."] [--bio "..."] [--location "..."] [--url "..."]` | Change display name, bio, location and/or website (only passed fields change; empty `--bio`/`--location`/`--url` clears that field) |
+| `xuse avatar <file>` | Change profile photo (`.jpg` `.jpeg` `.png` `.gif`, under 700 KB) |
+| `xuse banner <file>` | Change profile banner (`.jpg` `.jpeg` `.png` `.gif`, under 5 MB; 1500x500 recommended) |
+
+Profile edits use X's 1.1 REST endpoints on the web client's own `x.com/i/api/1.1/` path (`account/update_profile.json`, `account/update_profile_image.json`, `account/update_profile_banner.json`) with the same cookie session as tweets — no GraphQL mutation, no queryId to go stale, no OAuth. Each command is one POST, so it counts toward the 15 writes / 60 min budget and the 15–30 s write pacing like any other write. Limits (enforced before any request): name ≤ 50 chars (non-empty); bio ≤ 160 chars and no `<`, `>` or `&` (X rejects them with error code 120); location ≤ 30 chars; website ≤ 100 chars. The banner endpoint answers 200 with an empty body on success.
 
 Media limits (enforced by X): images ≤ 5 MB, GIFs ≤ 15 MB, videos ≤ 512 MB. Uploads are chunked (4 MB segments) against `upload.twitter.com`; video/GIF processing is polled until it succeeds. Each upload step is a POST, so it counts toward the 15 writes / 60 min budget and the 15–30 s write pacing — a large video with many chunks can exhaust the write budget mid-upload (nothing is published in that case; retry the upload later).
 
@@ -305,9 +310,9 @@ try {
 | `getTweet(idOrUrl)` | `retweet(id)` | |
 | `getConversation(idOrUrl, maxReplies)` | `uploadMedia(filePath)` | |
 | `getHomeTimeline(count, cursor)` | `deleteTweet(id)` | |
-| `getExplore(count, timelineId, cursor)` | | |
-| `getNotifications(count, type, cursor)` | | |
-| `getBadgeCounts()` | | |
+| `getExplore(count, timelineId, cursor)` | `updateProfile({ name, bio, location, url })` | |
+| `getNotifications(count, type, cursor)` | `updateProfileImage(filePath)` | |
+| `getBadgeCounts()` | `updateProfileBanner(filePath)` | |
 | `searchTypeahead(query)` | | |
 
 Every method is documented with JSDoc in [`src/client.js`](src/client.js).
@@ -323,7 +328,7 @@ Load [`SKILL.md`](SKILL.md) into your agent's skills directory. In short:
 1. **Always pass `--json`** and parse exit codes (`0`, `1`, `2`, `3`, `4`).
 2. **`"halt": true` (exit `2` or `3`) means STOP immediately.** Do not retry, never touch `~/.x-use/` by hand, and never reset on your own. Report the exact `error` to the user. The only reset path is `xuse reset-breaker --yes --reason "<why>"`, and only when the user explicitly orders or approves that reset (for `reset-limits` there is no agent path — a human resets it from a terminal).
 3. **`"pacingWait": true` (exit `4`) means wait `waitSeconds`** and retry the same command **once at most**.
-4. **Ask before writing.** `tweet`, `reply`, `thread`, `like`, `retweet`, and `delete` require explicit user confirmation.
+4. **Ask before writing.** `tweet`, `reply`, `thread`, `like`, `retweet`, `delete`, `update-profile`, `avatar`, and `banner` require explicit user confirmation.
 5. **Sequential execution.** Execute multi-item tasks one by one, never in parallel bursts.
 6. **Check `badges` before `notifications`.**
 
@@ -404,7 +409,8 @@ x-use/
 │   └── operations/
 │       ├── tweets.js         # tweet, reply, thread, delete, like, retweet
 │       ├── users.js          # profile, timelines, search, read, conversation, notifications
-│       └── media.js          # chunked photo/video/gif upload to upload.twitter.com
+│       ├── media.js          # chunked photo/video/gif upload to upload.twitter.com
+│       └── profile.js        # update-profile, avatar, banner via x.com/i/api/1.1/
 ├── test/x-use.test.js        # Offline unit & CLI subprocess tests (node --test)
 ├── SKILL.md                  # Agent rulebook
 ├── SECURITY.md               # Vulnerability reporting & security model

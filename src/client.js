@@ -8,6 +8,7 @@ const { createProxyAgent, httpRequest, parseGraphQLResponse } = require('./trans
 const tweetsOps = require('./operations/tweets');
 const usersOps = require('./operations/users');
 const mediaOps = require('./operations/media');
+const profileOps = require('./operations/profile');
 
 /**
  * Browserless X (Twitter) GraphQL client designed for AI agents and CLI workflows.
@@ -322,6 +323,44 @@ class XUseClient {
    */
   getProfile(screenName) {
     return usersOps.getProfile(this, screenName);
+  }
+
+  /**
+   * Update the authenticated account's display name, bio, location and/or
+   * website via the 1.1 account/update_profile.json endpoint (same web
+   * session auth as tweets). Only the fields you pass are changed; the
+   * rest stay as they are. Never auto-retried on failure.
+   * @param {Object} fields
+   * @param {string} [fields.name] - Display name, max 50 chars.
+   * @param {string} [fields.bio] - Bio, max 160 chars, no < > &.
+   * @param {string} [fields.location] - Location, max 30 chars.
+   * @param {string} [fields.url] - Website, max 100 chars.
+   * @returns {Promise<Object>} Normalized updated user (same shape as getProfile()).
+   */
+  updateProfile(fields) {
+    return profileOps.updateProfile(this, fields);
+  }
+
+  /**
+   * Change the profile photo (avatar). Local .jpg/.jpeg/.png/.gif under
+   * 700KB, sent base64-encoded to account/update_profile_image.json.
+   * @param {string} filePath
+   * @returns {Promise<Object>} Normalized updated user.
+   */
+  updateProfileImage(filePath) {
+    return profileOps.updateProfileImage(this, filePath);
+  }
+
+  /**
+   * Change the profile banner (header image). Local .jpg/.jpeg/.png/.gif
+   * under 5MB (1500x500 recommended), sent base64-encoded to
+   * account/update_profile_banner.json.
+   * @param {string} filePath
+   * @returns {Promise<{ok:boolean}>} `{ ok: true }` (plus normalized user
+   *   fields when X returns a user object).
+   */
+  updateProfileBanner(filePath) {
+    return profileOps.updateProfileBanner(this, filePath);
   }
 
   /**
