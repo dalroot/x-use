@@ -13,7 +13,7 @@ Read [SKILL.md](./SKILL.md) completely before running any `xuse` command.
 - Respect exit codes:
   - `0`: Success
   - `4`: Pacing wait (`pacingWait: true`) — wait `waitSeconds` and retry once
-  - `2` / `3`: Rate limit or circuit breaker tripped (`halt: true`) — stop immediately and report to the user; never reset on your own. The breaker may be reset only with the user's explicit order/approval for that reset, via `xuse reset-breaker --yes --reason "<why>"` (the reset is audited in the breaker state). `reset-limits` has no agent path.
+  - `2` / `3`: Rate limit or circuit breaker tripped (`halt: true`) — stop immediately and report to the user; never reset on your own. The breaker may be reset only with the user's explicit order/approval for that reset, via `xuse reset-breaker --yes --reason "<why>"` (the reset is audited in the breaker state). The same applies to rate limits: `xuse reset-limits --yes --reason "<why>"` only with the user's explicit order/approval for that reset (the reset is audited in the rate-limit state).
 
 ## Developing in This Repository
 

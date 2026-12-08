@@ -180,7 +180,7 @@ Each tweet in a thread counts as one write. `postThread` checks your remaining 6
 | `xuse limits` | Remaining read/write budget, cooldown, and the latest `eventId` |
 | `xuse breaker` | Circuit breaker status and the last error |
 | `xuse reset-breaker` | Re-enable requests (human TTY, or `--yes --reason "<why>"` with the user's explicit order/approval for that reset) |
-| `xuse reset-limits` | Reset window counters/cooldown (**human TTY only** — rejected in `--json` / non-TTY) |
+| `xuse reset-limits` | Reset window counters/cooldown (human TTY, or `--yes --reason "<why>"` with the user's explicit order/approval for that reset) |
 | `xuse setup` | Save cookies path / encrypted vault and proxy to `~/.x-use/config.json` |
 
 ### Options
@@ -326,7 +326,7 @@ Every method is documented with JSDoc in [`src/client.js`](src/client.js).
 Load [`SKILL.md`](SKILL.md) into your agent's skills directory. In short:
 
 1. **Always pass `--json`** and parse exit codes (`0`, `1`, `2`, `3`, `4`).
-2. **`"halt": true` (exit `2` or `3`) means STOP immediately.** Do not retry, never touch `~/.x-use/` by hand, and never reset on your own. Report the exact `error` to the user. The only reset path is `xuse reset-breaker --yes --reason "<why>"`, and only when the user explicitly orders or approves that reset (for `reset-limits` there is no agent path — a human resets it from a terminal).
+2. **`"halt": true` (exit `2` or `3`) means STOP immediately.** Do not retry, never touch `~/.x-use/` by hand, and never reset on your own. Report the exact `error` to the user. The only reset paths are `xuse reset-breaker --yes --reason "<why>"` and `xuse reset-limits --yes --reason "<why>"`, and only when the user explicitly orders or approves that reset.
 3. **`"pacingWait": true` (exit `4`) means wait `waitSeconds`** and retry the same command **once at most**.
 4. **Ask before writing.** `tweet`, `reply`, `thread`, `like`, `retweet`, `delete`, `update-profile`, `avatar`, and `banner` require explicit user confirmation.
 5. **Sequential execution.** Execute multi-item tasks one by one, never in parallel bursts.
@@ -367,7 +367,7 @@ Your `auth_token` cookie is equivalent to an active session credential. Treat it
 | `429` | Rate-limited by X | Respect stored cooldown, wait, then a human reviews and resets when safe |
 | `404` on all calls | X rotated GraphQL query IDs | Update `DEFAULT_QUERY_IDS` in [`src/constants.js`](src/constants.js) or pass `queryIds` |
 | `circuitBreakerTripped` (exit `3`) | Sensitive status or 2 consecutive errors | Inspect `xuse breaker`, fix cause, then a human runs `xuse reset-breaker` (or an agent runs it with `--yes --reason "<why>"` on the user's explicit order) |
-| `rateLimitExceeded` (exit `2`) | Budget exhausted or cooldown active | Wait `retryAfterSeconds` and check `xuse limits` |
+| `rateLimitExceeded` (exit `2`) | Budget exhausted or cooldown active | Wait `retryAfterSeconds` and check `xuse limits` (or an agent runs `xuse reset-limits --yes --reason "<why>"` on the user's explicit order) |
 | `pacingWait` (exit `4`) | Short pacing gap not elapsed | Wait `waitSeconds` and retry the command once |
 | `Missing X authentication` | No credentials or missing `auth_token`/`ct0` | Export `X_USE_KEY` for vault, or pass valid `x.com` cookies |
 
@@ -388,7 +388,7 @@ flowchart LR
 ```
 
 1. **Circuit breaker.** Fails closed once tripped; only an interactive human `reset-breaker` — or an agent `reset-breaker --yes` with the user's explicit order/approval — restores it.
-2. **Rate limiter.** Enforces window caps, pacing, and `429` cooldowns atomically across processes.
+2. **Rate limiter.** Enforces window caps, pacing, and `429` cooldowns atomically across processes; only an interactive human `reset-limits` — or an agent `reset-limits --yes` with the user's explicit order/approval — resets it.
 3. **Transport.** Single HTTPS attempt with 35 s timeout over direct socket, SOCKS (`SocksProxyAgent`), or HTTP `CONNECT` proxy (`HttpConnectAgent`).
 4. **Output.** Normalized JSON tweets with text, author, engagement stats, and expanded links.
 
