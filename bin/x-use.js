@@ -47,7 +47,7 @@ Commands:
   breaker                   Show 2-error safety circuit breaker status
   reset-breaker             Reset tripped safety circuit breaker (TTY, or --yes with explicit user approval)
   limits                    Show persistent rate-limit ledger & last eventId
-  reset-limits              Reset rate-limit window counters & cooldown (TTY only)
+  reset-limits              Reset rate-limit window counters & cooldown (TTY, or --yes with explicit user approval)
 
 Options:
   --cookies <path>          Path to cookies JSON file (or set X_COOKIES_PATH)
@@ -61,8 +61,8 @@ Options:
   --location <text>         New location for update-profile (max 30 chars)
   --url <text>              New website for update-profile (max 100 chars)
   --strict                  Halt immediately instead of waiting if pacing gap is not met
-  --yes                     Explicit non-interactive confirmation (reset-breaker only; agent use requires the user's explicit order/approval for that reset)
-  --reason <text>           Reason for a --yes reset, recorded in the breaker state as an audit trail
+  --yes                     Explicit non-interactive confirmation (reset-breaker / reset-limits; agent use requires the user's explicit order/approval for that reset)
+  --reason <text>           Reason for a --yes reset, recorded in the breaker / rate-limit state as an audit trail
   --json                    Output structured JSON for AI agents
   -h, --help                Show help
 `);
@@ -285,13 +285,19 @@ async function runInteractiveMenu(baseFlags) {
       return;
     }
     if (command === 'reset-limits') {
-      if (!process.stdin.isTTY || flags.json) {
+      // --yes is the agent path: it lifts the TTY/--json refusal, but only
+      // when the user explicitly ordered or approved this reset. The agent
+      // must never pass --yes on its own, and must record why (--reason).
+      if ((!process.stdin.isTTY || flags.json) && !flags.yes) {
         throw new Error(
-          'Refusing to reset rate limits in non-interactive or --json mode. A human must run "xuse reset-limits" in a terminal.'
+          'Refusing to reset rate limits in non-interactive or --json mode. A human must run "xuse reset-limits" in a terminal, or an agent may run "xuse reset-limits --yes --reason <why>" only with the user\'s explicit order/approval for that reset.'
         );
       }
-      const result = new RateLimiter().reset();
-      console.log(result);
+      const result = new RateLimiter().reset({
+        by: flags.yes ? 'agent --yes' : 'human',
+        reason: flags.reason
+      });
+      console.log(flags.json ? JSON.stringify({ ok: true, data: result }, null, 2) : result);
       return;
     }
 

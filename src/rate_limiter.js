@@ -122,6 +122,7 @@ class RateLimiter {
       lastEventId: parsed.lastEventId,
       lastTsMs,
       cooldownUntilMs: Number(parsed.cooldownUntilMs) || 0,
+      lastReset: parsed.lastReset || null,
       events: parsed.events.filter((e) => Number(e.tsMs) >= cutoff)
     };
   }
@@ -203,9 +204,11 @@ class RateLimiter {
 
   /**
    * Reset cooldown and window history while keeping monotonic lastEventId.
-   * Intended strictly for human operator recovery from an interactive TTY.
+   * Intended for human operator recovery from an interactive TTY, or for an
+   * agent run with the user's explicit order/approval for that reset
+   * (by: 'agent --yes'), which is recorded as an audit trail.
    */
-  reset() {
+  reset({ by = 'human', reason = null } = {}) {
     let prevId = 0;
     try {
       if (fs.existsSync(this.filePath)) {
@@ -217,6 +220,11 @@ class RateLimiter {
       lastEventId: prevId,
       lastTsMs: 0,
       cooldownUntilMs: 0,
+      lastReset: {
+        at: new Date().toISOString(),
+        by: String(by || 'human'),
+        reason: reason === null || reason === undefined ? null : String(reason)
+      },
       events: []
     });
   }
@@ -240,6 +248,7 @@ class RateLimiter {
       lastEventKind: lastEvent ? lastEvent.kind : null,
       lastEventTarget: lastEvent ? lastEvent.target : null,
       cooldownRemainingSeconds,
+      lastReset: state.lastReset || null,
       readsIn15m: recentReads.length,
       maxReads15m: this.maxReads,
       readsRemaining: Math.max(0, this.maxReads - recentReads.length),

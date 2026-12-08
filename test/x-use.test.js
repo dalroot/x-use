@@ -1486,6 +1486,7 @@ test('reset-breaker --yes resets a tripped breaker non-interactively and audits 
 
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
 test('updateProfile validates name/bio/location/url limits before any request', () => {
   const {
     validateProfileFields,
@@ -1694,5 +1695,44 @@ test('CLI update-profile with no flags exits 1 without a network call', () => {
   });
   assert.equal(res.status, 1);
   assert.match(res.stderr, /Nothing to update/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('reset-limits --yes resets the write window non-interactively and audits the reset', async () => {
+  const { spawnSync } = require('child_process');
+  const cliPath = path.join(__dirname, '..', 'bin', 'x-use.js');
+  const dir = makeTempDir();
+  const limitsPath = path.join(dir, '.x-use', 'rate_limit.json');
+
+  // Fill the write window at the temp HOME the CLI will read.
+  const limiter = new RateLimiter({ filePath: limitsPath, maxWrites: 2, minWriteGapMs: 3000, maxWriteGapMs: 3000 });
+  await limiter.acquire('POST', 'op1', { bypassPacing: true });
+  await limiter.acquire('POST', 'op2', { bypassPacing: true });
+  assert.equal(limiter.getStatus().writesRemaining, 0);
+
+  // Without --yes, a non-TTY --json reset is still refused.
+  const refused = spawnSync(process.execPath, [cliPath, 'reset-limits', '--json'], {
+    input: '',
+    encoding: 'utf8',
+    env: { ...process.env, HOME: dir }
+  });
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.stderr, /Refusing to reset/);
+  assert.equal(new RateLimiter({ filePath: limitsPath, maxWrites: 2 }).getStatus().writesRemaining, 0);
+
+  // With --yes (+ --reason), the same non-TTY invocation resets and audits.
+  const reset = spawnSync(process.execPath, [cliPath, 'reset-limits', '--yes', '--reason', 'window full, user ordered reset', '--json'], {
+    input: '',
+    encoding: 'utf8',
+    env: { ...process.env, HOME: dir }
+  });
+  assert.equal(reset.status, 0, reset.stderr);
+  const body = JSON.parse(reset.stdout);
+  assert.equal(body.ok, true);
+  assert.equal(body.data.events.length, 0);
+  assert.equal(body.data.lastReset.by, 'agent --yes');
+  assert.equal(body.data.lastReset.reason, 'window full, user ordered reset');
+  assert.ok(body.data.lastReset.at);
+  assert.equal(new RateLimiter({ filePath: limitsPath }).getStatus().writesRemaining, 15);
   fs.rmSync(dir, { recursive: true, force: true });
 });
