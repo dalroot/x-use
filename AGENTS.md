@@ -9,7 +9,7 @@ Read [SKILL.md](./SKILL.md) completely before running any `xuse` command.
 - Always pass `--json` when invoking the CLI.
 - Never ask for, print, log, or commit user X cookies (`auth_token`, `ct0`), `X_USE_KEY`, or proxy credentials.
 - Run one command at a time; never run concurrent `xuse` commands.
-- Always ask the user for explicit confirmation before any write operation (`tweet`, `reply`, `thread`, `like`, `retweet`, `delete`, `update-profile`, `avatar`, `banner`).
+- Always ask the user for explicit confirmation before any write operation (`tweet`, `reply`, `thread`, `like`, `retweet`, `delete`, `update-profile`, `avatar`, `banner`, `dm`).
 - Respect exit codes:
   - `0`: Success
   - `4`: Pacing wait (`pacingWait: true`) — wait `waitSeconds` and retry once

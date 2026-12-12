@@ -1736,3 +1736,163 @@ test('reset-limits --yes resets the write window non-interactively and audits th
   assert.equal(new RateLimiter({ filePath: limitsPath }).getStatus().writesRemaining, 15);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('DM validation: text limits and recipient normalization', () => {
+  const { validateDmText, normalizeRecipient, MAX_DM_CHARS } = require('../src/operations/dm');
+  assert.throws(() => validateDmText(''), /non-empty/);
+  assert.throws(() => validateDmText('   '), /non-empty/);
+  assert.throws(() => validateDmText('x'.repeat(MAX_DM_CHARS + 1)), /over the X limit of 10000/);
+  assert.equal(validateDmText('سلام'), 'سلام');
+
+  assert.deepEqual(normalizeRecipient('@alice'), { screenName: 'alice' });
+  assert.deepEqual(normalizeRecipient('alice'), { screenName: 'alice' });
+  assert.deepEqual(normalizeRecipient('123456789'), { id: '123456789' });
+  assert.throws(() => normalizeRecipient(''), /required/);
+  assert.throws(() => normalizeRecipient('bad name!'), /Invalid DM recipient/);
+});
+
+const DM_INBOX_FIXTURE = {
+  inbox_initial_state: {
+    conversations: {
+      '111-222': {
+        conversation_id: '111-222',
+        type: 'ONE_TO_ONE',
+        participants: [{ user_id: '111' }, { user_id: '222' }]
+      },
+      '333-222': {
+        conversation_id: '333-222',
+        type: 'ONE_TO_ONE',
+        participants: [{ user_id: '333' }, { user_id: '222' }]
+      }
+    },
+    users: {
+      '111': { screen_name: 'alice', name: 'Alice' },
+      '222': { screen_name: 'me', name: 'Me' },
+      '333': { screen_name: 'bob', name: 'Bob' }
+    },
+    entries: [
+      {
+        message: {
+          id: '9001',
+          time: '1000',
+          conversation_id: '111-222',
+          message_data: { sender_id: '111', recipient_id: '222', text: 'hi' }
+        }
+      },
+      {
+        message: {
+          id: '9002',
+          time: '2000',
+          conversation_id: '333-222',
+          message_data: { sender_id: '222', recipient_id: '333', text: 'yo' }
+        }
+      }
+    ]
+  }
+};
+
+test('normalizeInbox flattens conversations newest-first and findConversationWith matches participants', () => {
+  const { normalizeInbox, findConversationWith } = require('../src/operations/dm');
+  const inbox = normalizeInbox(DM_INBOX_FIXTURE);
+  assert.equal(inbox.length, 2);
+  assert.equal(inbox[0].conversationId, '333-222'); // newer last message first
+  assert.equal(inbox[0].lastMessage.text, 'yo');
+  assert.equal(inbox[0].lastMessage.senderId, '222');
+  assert.equal(inbox[1].conversationId, '111-222');
+  assert.equal(inbox[1].participants[0].screenName, 'alice');
+  assert.equal(findConversationWith(inbox, '111').conversationId, '111-222');
+  assert.equal(findConversationWith(inbox, '999'), null);
+});
+
+function makeDmMockClient(dir, postResponse) {
+  const client = new XUseClient({
+    authToken: 'FAKE123',
+    ct0: 'FAKECT0',
+    proxyUrl: '',
+    breakerPath: path.join(dir, 'cb.json'),
+    rateLimitPath: path.join(dir, 'rl.json')
+  });
+  const calls = [];
+  client._getHeaders = async () => ({ authorization: 'Bearer FAKE', 'x-csrf-token': 'FAKECT0', cookie: 'auth_token=FAKE123' });
+  client._httpRequest = async (options, postData) => {
+    calls.push({ options, postData });
+    if (options.path.includes('inbox_initial_state')) {
+      return { statusCode: 200, headers: {}, body: JSON.stringify(DM_INBOX_FIXTURE) };
+    }
+    return postResponse;
+  };
+  return { client, calls };
+}
+
+test('sendDm reuses an existing conversation and parses the sent message', async () => {
+  const dir = makeTempDir();
+  const { client, calls } = makeDmMockClient(dir, {
+    statusCode: 200,
+    headers: {},
+    body: JSON.stringify({
+      entries: [
+        {
+          message: {
+            id: '9100',
+            conversation_id: '111-222',
+            message_data: { sender_id: '222', recipient_id: '111', text: 'salam' }
+          }
+        }
+      ]
+    })
+  });
+  client.getProfile = async () => ({ id: '111', screenName: 'alice' });
+
+  const res = await client.sendDm('@alice', 'salam');
+  const post = calls.find((c) => c.options.path.includes('new2'));
+  assert.equal(post.options.hostname, 'x.com');
+  assert.equal(post.options.path, '/i/api/1.1/dm/new2.json');
+  assert.equal(post.options.method, 'POST');
+  assert.equal(post.options.headers['content-type'], 'application/x-www-form-urlencoded');
+  const params = new URLSearchParams(post.postData);
+  assert.equal(params.get('conversation_id'), '111-222');
+  assert.equal(params.get('recipient_ids'), 'false');
+  assert.equal(params.get('text'), 'salam');
+  assert.ok(params.get('request_id'));
+  assert.equal(res.conversationId, '111-222');
+  assert.equal(res.messageId, '9100');
+  assert.equal(res.recipientId, '111');
+  assert.equal(res.recipientScreenName, 'alice');
+});
+
+test('sendDm creates a new conversation via recipient_ids when none exists', async () => {
+  const dir = makeTempDir();
+  const { client, calls } = makeDmMockClient(dir, {
+    statusCode: 200,
+    headers: {},
+    body: JSON.stringify({
+      entries: [
+        {
+          message: {
+            id: '9200',
+            conversation_id: '999-222',
+            message_data: { sender_id: '222', recipient_id: '999', text: 'hi there' }
+          }
+        }
+      ]
+    })
+  });
+
+  const res = await client.sendDm('999', 'hi there');
+  const post = calls.find((c) => c.options.path.includes('new2'));
+  const params = new URLSearchParams(post.postData);
+  assert.equal(params.get('recipient_ids'), '999');
+  assert.equal(params.get('conversation_id'), null);
+  assert.equal(res.conversationId, '999-222');
+  assert.equal(res.messageId, '9200');
+});
+
+test('sendDm surfaces a 403 from dm/new2.json as an error', async () => {
+  const dir = makeTempDir();
+  const { client } = makeDmMockClient(dir, {
+    statusCode: 403,
+    headers: {},
+    body: JSON.stringify({ errors: [{ code: 64, message: 'Your account is suspended.' }] })
+  });
+  await assert.rejects(() => client.sendDm('999', 'hi'), /SendDm failed with status 403/);
+});
