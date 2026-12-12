@@ -151,6 +151,8 @@ There is no background timer or polling loop. Nothing runs unless you invoke a c
 | `xuse update-profile [--name "..."] [--bio "..."] [--location "..."] [--url "..."]` | Change display name, bio, location and/or website (only passed fields change; empty `--bio`/`--location`/`--url` clears that field) |
 | `xuse avatar <file>` | Change profile photo (`.jpg` `.jpeg` `.png` `.gif`, under 700 KB) |
 | `xuse banner <file>` | Change profile banner (`.jpg` `.jpeg` `.png` `.gif`, under 5 MB; 1500x500 recommended) |
+| `xuse dms [n]` | Fetch DM inbox (conversations with participants + latest message, newest first) |
+| `xuse dm <username> <text>` | Send a direct message (recipient: screen name or numeric user id; reuses the existing 1:1 conversation or creates it) |
 
 Profile edits use X's 1.1 REST endpoints on the web client's own `x.com/i/api/1.1/` path (`account/update_profile.json`, `account/update_profile_image.json`, `account/update_profile_banner.json`) with the same cookie session as tweets — no GraphQL mutation, no queryId to go stale, no OAuth. Each command is one POST, so it counts toward the 15 writes / 60 min budget and the 15–30 s write pacing like any other write. Limits (enforced before any request): name ≤ 50 chars (non-empty); bio ≤ 160 chars and no `<`, `>` or `&` (X rejects them with error code 120); location ≤ 30 chars; website ≤ 100 chars. The banner endpoint answers 200 with an empty body on success.
 
@@ -328,7 +330,7 @@ Load [`SKILL.md`](SKILL.md) into your agent's skills directory. In short:
 1. **Always pass `--json`** and parse exit codes (`0`, `1`, `2`, `3`, `4`).
 2. **`"halt": true` (exit `2` or `3`) means STOP immediately.** Do not retry, never touch `~/.x-use/` by hand, and never reset on your own. Report the exact `error` to the user. The only reset paths are `xuse reset-breaker --yes --reason "<why>"` and `xuse reset-limits --yes --reason "<why>"`, and only when the user explicitly orders or approves that reset.
 3. **`"pacingWait": true` (exit `4`) means wait `waitSeconds`** and retry the same command **once at most**.
-4. **Ask before writing.** `tweet`, `reply`, `thread`, `like`, `retweet`, `delete`, `update-profile`, `avatar`, and `banner` require explicit user confirmation.
+4. **Ask before writing.** `tweet`, `reply`, `thread`, `like`, `retweet`, `delete`, `update-profile`, `avatar`, `banner`, and `dm` require explicit user confirmation.
 5. **Sequential execution.** Execute multi-item tasks one by one, never in parallel bursts.
 6. **Check `badges` before `notifications`.**
 
@@ -410,7 +412,8 @@ x-use/
 │       ├── tweets.js         # tweet, reply, thread, delete, like, retweet
 │       ├── users.js          # profile, timelines, search, read, conversation, notifications
 │       ├── media.js          # chunked photo/video/gif upload to upload.twitter.com
-│       └── profile.js        # update-profile, avatar, banner via x.com/i/api/1.1/
+│       ├── profile.js        # update-profile, avatar, banner via x.com/i/api/1.1/
+│       └── dm.js             # DM inbox + send via x.com/i/api/1.1/dm/
 ├── test/x-use.test.js        # Offline unit & CLI subprocess tests (node --test)
 ├── SKILL.md                  # Agent rulebook
 ├── SECURITY.md               # Vulnerability reporting & security model

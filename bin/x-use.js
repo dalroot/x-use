@@ -42,6 +42,8 @@ Commands:
   read <url|tweetId>        Fetch a single tweet by URL or ID
   conversation <url|id> [n] Fetch a post with its ancestors and all replies (oldest first)
   notifications [n]         Fetch notifications
+  dms [n]                   Fetch DM inbox (conversations + latest message)
+  dm <username> <text>      Send a direct message
   badges                    Check lightweight unread badge counts
   suggest <query>           Search typeahead suggestions
   breaker                   Show 2-error safety circuit breaker status
@@ -405,6 +407,14 @@ async function runInteractiveMenu(baseFlags) {
         break;
       case 'notifications':
         result = await client.getNotifications(Number(args[0]) || 40);
+        break;
+      case 'dms':
+        result = await client.getDmInbox(Number(args[0]) || 20);
+        break;
+      case 'dm':
+        if (!args[0] || !args[1]) throw new Error('Usage: xuse dm <username> <text>');
+        result = await client.sendDm(args[0], args.slice(1).join(' '));
+        delete result.raw;
         break;
       case 'badges':
         result = await client.getBadgeCounts();

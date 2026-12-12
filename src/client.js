@@ -9,6 +9,7 @@ const tweetsOps = require('./operations/tweets');
 const usersOps = require('./operations/users');
 const mediaOps = require('./operations/media');
 const profileOps = require('./operations/profile');
+const dmOps = require('./operations/dm');
 
 /**
  * Browserless X (Twitter) GraphQL client designed for AI agents and CLI workflows.
@@ -533,6 +534,32 @@ class XUseClient {
 
   retweet(tweetId) {
     return tweetsOps.retweet(this, tweetId);
+  }
+
+  /**
+   * Fetch the DM inbox: conversations with participants and their
+   * latest message, newest first. Read-only.
+   * @param {number} [count=20] - Max conversations to return.
+   * @returns {Promise<Array<{conversationId:string, type:string,
+   *   participants:Array<{id:string, screenName?:string, name?:string}>,
+   *   lastMessage:{id:string, text:string, time:string, senderId:string}|null}>>}
+   */
+  getDmInbox(count = 20) {
+    return dmOps.getDmInbox(this, count);
+  }
+
+  /**
+   * Send a direct message via dm/new2.json (same web session auth as
+   * tweets). The recipient may be a screen name (with or without @)
+   * or a numeric user id. Reuses the existing 1:1 conversation when
+   * one exists; otherwise creates it. Never auto-retried on failure.
+   * @param {string} recipient - Screen name or numeric user id.
+   * @param {string} text - DM body (max 10000 chars).
+   * @returns {Promise<{conversationId:string|null, messageId:string|null,
+   *   text:string, recipientId:string, recipientScreenName?:string}>}
+   */
+  sendDm(recipient, text) {
+    return dmOps.sendDm(this, recipient, text);
   }
 }
 

@@ -35,7 +35,7 @@ Optional proxy:
   - `0` = success, `1` = general error, `2` = rate-limit quota exhausted (`halt: true`), `3` = circuit breaker tripped (`halt: true`), `4` = short pacing wait (`halt: false`, `pacingWait: true`).
   - If `--json` returns `"halt": true` (`"circuitBreakerTripped": true` or `"rateLimitExceeded": true`), you MUST **STOP immediately**, NEVER retry or bypass, and report the exact `error` (and `retryAfterSeconds` if present) to the user.
   - **NEVER** inspect, edit, or delete `~/.x-use/` state files by hand. Resetting the breaker is done only through the CLI, and an agent may do it only with the user's explicit order/approval for that reset, via `xuse reset-breaker --yes --reason "<why>"` — never silently, never speculatively, and only after the cause is fixed and verified (e.g. the tunnel is back up). The reset is recorded in the breaker state (`lastReset: { at, by: "agent --yes", reason }`). Without `--yes`, non-TTY/`--json` resets are still refused. The same agent path exists for rate limits: an agent may reset them only with the user's explicit order/approval for that reset, via `xuse reset-limits --yes --reason "<why>"` — never silently, never speculatively, and only after the cause is fixed and verified. That reset is recorded in the rate-limit state (`lastReset: { at, by: "agent --yes", reason }`) and shown by `xuse limits`.
-  - **Write Confirmation Rule:** Read operations are safe for autonomous execution; write operations (`tweet`, `reply`, `thread`, `like`, `retweet`, `delete`, `update-profile`, `avatar`, `banner`) MUST only be executed with explicit user confirmation.
+  - **Write Confirmation Rule:** Read operations are safe for autonomous execution; write operations (`tweet`, `reply`, `thread`, `like`, `retweet`, `delete`, `update-profile`, `avatar`, `banner`, `dm`) MUST only be executed with explicit user confirmation.
   ```bash
   xuse limits --json
   xuse breaker --json
@@ -114,6 +114,16 @@ xuse banner ./banner.jpg --json
 ```
 How it works: profile edits use X's 1.1 REST endpoints on the web client's own `x.com/i/api/1.1/` path (`account/update_profile.json`, `account/update_profile_image.json`, `account/update_profile_banner.json`) with the same cookie session as tweets — no GraphQL mutation, no queryId to go stale, no OAuth. Each command is one POST, so it counts toward the 15 writes / 60 min budget and the 15–30 s write pacing like any other write. A network drop mid-write is ambiguous exactly like a tweet: verify on X before repeating.
 Limits (enforced before any request, so a bad value never spends write budget): name ≤ 50 chars (non-empty); bio ≤ 160 chars and no `<`, `>` or `&` (X rejects them with error code 120); location ≤ 30 chars; website ≤ 100 chars. Avatar: `.jpg` `.jpeg` `.png` `.gif` under 700 KB (X scales images wider than 400 px down; animated GIFs become a static first frame). Banner: `.jpg` `.jpeg` `.png` `.gif` under 5 MB (1500x500 recommended). The banner endpoint answers 200 with an empty body on success.
+
+### Direct Messages
+```bash
+# Read the DM inbox (conversations with participants + latest message, newest first)
+xuse dms [n] --json
+
+# Send a direct message (recipient: screen name with/without @, or numeric user id)
+xuse dm <username> "Hello" --json
+```
+How it works: DMs use X's 1.1 DM endpoints on the web client's own `x.com/i/api/1.1/` path (`dm/inbox_initial_state.json` for reads, `dm/new2.json` for sends) with the same cookie session as tweets — no GraphQL mutation, no queryId to go stale. Sending is one POST, so it counts toward the 15 writes / 60 min budget and the 15–30 s write pacing like any other write, and is never auto-retried. `dm` resolves a screen name to a user id, reuses the existing 1:1 conversation when one exists, and otherwise creates it via `recipient_ids`. DM text is limited to 10000 chars (enforced before any request). Note: X only allows DMs to users who follow you or have open DMs; a refusal comes back as an API error.
 
 ### Media Upload (No post until you attach it to a tweet)
 ```bash
