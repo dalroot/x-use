@@ -20,6 +20,26 @@ const X_WEB_RELAY_DEFAULTS = {
   __relay_internal__pv__timelineuserbioautotranslationrelayprovider: true
 };
 
+// NotificationsTimeline requires its own relay provided-variables
+// (extracted from the live x-web bundle 2026-12-22 after the server
+// answered 422 naming the supplementary-frame variable).
+const NOTIFICATIONS_TIMELINE_RELAY_DEFAULTS = {
+  __relay_internal__pv__brandpartnerlabelenabledrelayprovider: true,
+  __relay_internal__pv__brandpartnerreviewenabledrelayprovider: true,
+  __relay_internal__pv__composerv2enabledrelayprovider: true,
+  __relay_internal__pv__replydownvoteenabledrelayprovider: false,
+  __relay_internal__pv__timelineuserbioautotranslationrelayprovider: true,
+  __relay_internal__pv__xclientsfeaturesappviewerisloggedinrelayprovider: true,
+  __relay_internal__pv__xclientsfeaturestranslationgroktranslatedpostenabledrelayprovider: true,
+  __relay_internal__pv__xclientsfeaturestranslationnoteautotranslationenabledrelayprovider: true,
+  __relay_internal__pv__xclientsfeaturestweetcomponentsgrokanalyzepostrelayprovider: true,
+  __relay_internal__pv__xclientsfeaturestweetcomponentsmediavideochaptersfetchenabledrelayprovider: true,
+  __relay_internal__pv__xclientsfeaturestweetcomponentspostctapostctafetchenabledrelayprovider: true,
+  __relay_internal__pv__xclientsfeaturestweetcomponentssupplementaryframeenabledrelayprovider: true,
+  __relay_internal__pv__xclientsfeaturestweetliveeventpostcontextliveeventpostcontextenabledrelayprovider: true,
+  __relay_internal__pv__xclientsfeaturestweetsportspostcontextenabledrelayprovider: true
+};
+
 const DEFAULT_QUERY_IDS = {
   CreateTweet: 'wR5Z_lEibLvkew3tF9w-Sg',
   DeleteTweet: 'nxpZCY2K-I6QoFHAHeojFQ',
@@ -32,6 +52,8 @@ const DEFAULT_QUERY_IDS = {
   ExploreTimeline: 'xDfil0NbyvMRC7HhPsDxQA',
   TweetResultByRestId: '-GMof_5oJA0AyqlzZpJS2w',
   NotificationsQuery: 'L3HyjmrwBCEyGLEpBT1oQA',
+  FetchNotificationBadgeCountsQuery: '44jSdcLLVhIoTe3bkLZ_zA',
+  NotificationsTimeline: 'x5V1Pw-bMLJT_rfl7sYFlA',
   GlobalSearchTypeahead: 'qzTmbplKbPAC6zbDDAlWxQ',
   VerifiedFollowers: 'C6OVpqoet-2SFfRAKPN3yQ',
   FavoriteTweet: 'lI07N6Otwv1PhnEgXILM7A',
@@ -83,6 +105,7 @@ module.exports = {
   DEFAULT_USER_AGENT,
   DEFAULT_EXPLORE_TIMELINE_ID,
   X_WEB_RELAY_DEFAULTS,
+  NOTIFICATIONS_TIMELINE_RELAY_DEFAULTS,
   DEFAULT_QUERY_IDS,
   TWEET_WRITE_FEATURES,
   TIMELINE_READ_FEATURES,

@@ -13,6 +13,12 @@ const { CircuitBreaker } = require('../src/circuit_breaker');
 const { RateLimiter } = require('../src/rate_limiter');
 const { sanitizeProxyUrl } = require('../src/transport');
 
+const os = require('os');
+const { spawn } = require('child_process');
+const { runDaemon, loadState } = require('../src/daemon');
+const { loadLedger, newMentions } = require('../src/mentions_ledger');
+const { CookieJar } = require('../src/cookie_jar');
+
 function printHelp() {
   console.log(`xuse (x-use / agent-x-use) — Browserless X (Twitter) CLI for AI Agents
 
@@ -45,6 +51,8 @@ Commands:
   dms [n]                   Fetch DM inbox (conversations + latest message)
   dm <username> <text>      Send a direct message
   badges                    Check lightweight unread badge counts
+  daemon start|stop|status  Always-on mentions daemon (badge polling + ledger)
+  mentions new              List mentions from the local ledger (no network)
   suggest <query>           Search typeahead suggestions
   breaker                   Show 2-error safety circuit breaker status
   reset-breaker             Reset tripped safety circuit breaker (TTY, or --yes with explicit user approval)
@@ -90,6 +98,10 @@ function parseArgs(argv) {
     else if (arg === '--bio' && argv[i + 1] !== undefined) flags.bio = argv[++i];
     else if (arg === '--location' && argv[i + 1] !== undefined) flags.location = argv[++i];
     else if (arg === '--url' && argv[i + 1] !== undefined) flags.url = argv[++i];
+    else if (arg === '--poll-ms' && argv[i + 1]) flags.pollMs = Number(argv[++i]);
+    else if (arg === '--ledger' && argv[i + 1]) flags.ledger = argv[++i];
+    else if (arg === '--session' && argv[i + 1]) flags.session = argv[++i];
+    else if (arg === '--since' && argv[i + 1]) flags.since = argv[++i];
     else if (arg === '-h' || arg === '--help') flags.help = true;
     else positionals.push(arg);
   }
@@ -113,6 +125,122 @@ function mediaOptions(flags) {
     opts.variables = { attachment_url: `https://twitter.com/twitter/status/${flags.quote}` };
   }
   return Object.keys(opts).length ? opts : undefined;
+}
+
+// --- Mentions daemon (agent X client) ---
+function daemonPaths(flags) {
+  const dir = process.env.X_DAEMON_DIR || path.join(os.homedir(), '.x-use');
+  return {
+    dir,
+    stateFile: path.join(dir, 'daemon-state.json'),
+    eventFile: path.join(dir, 'daemon-events.jsonl'),
+    logFile: path.join(dir, 'daemon.log'),
+    ledgerFile: flags.ledger || process.env.X_MENTIONS_LEDGER || path.join(dir, 'mentions-ledger.json'),
+    sessionFile: flags.session || process.env.X_SESSION_FILE || path.join(dir, 'session-cookies.json')
+  };
+}
+
+function pidAlive(pid) {
+  if (!pid) return false;
+  try { process.kill(pid, 0); return true; } catch (_) { return false; }
+}
+
+function daemonStatus(flags) {
+  const paths = daemonPaths(flags);
+  const state = loadState(paths.stateFile);
+  const running = Boolean(state.running && pidAlive(state.pid));
+  let session = null;
+  if (fs.existsSync(paths.sessionFile)) {
+    try { session = new CookieJar({ file: paths.sessionFile }).load().status(); }
+    catch (err) { session = { file: paths.sessionFile, state: 'needs_login', error: err.message }; }
+  } else {
+    session = { file: paths.sessionFile, state: 'needs_login', cookieNames: [] };
+  }
+  return { running, pid: running ? state.pid : null, paths, state, session };
+}
+
+async function handleDaemonCommand(args, flags) {
+  const sub = args[0];
+  const paths = daemonPaths(flags);
+  if (sub === 'status') {
+    const result = daemonStatus(flags);
+    console.log(flags.json ? JSON.stringify({ ok: true, data: result }, null, 2) : result);
+    return;
+  }
+  if (sub === 'stop') {
+    const status = daemonStatus(flags);
+    if (!status.running) {
+      const result = { running: false, stopped: false, note: 'daemon was not running' };
+      console.log(flags.json ? JSON.stringify({ ok: true, data: result }, null, 2) : result);
+      return;
+    }
+    process.kill(status.pid, 'SIGTERM');
+    for (let i = 0; i < 50 && pidAlive(status.pid); i++) {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    const result = { running: pidAlive(status.pid), stopped: !pidAlive(status.pid), pid: status.pid };
+    console.log(flags.json ? JSON.stringify({ ok: true, data: result }, null, 2) : result);
+    return;
+  }
+  if (sub === 'start') {
+    const status = daemonStatus(flags);
+    if (status.running) {
+      const result = { running: true, alreadyRunning: true, pid: status.pid, paths };
+      console.log(flags.json ? JSON.stringify({ ok: true, data: result }, null, 2) : result);
+      return;
+    }
+    fs.mkdirSync(paths.dir, { recursive: true });
+    const logFd = fs.openSync(paths.logFile, 'a');
+    const childArgs = [__filename, 'daemon', 'run', '--ledger', paths.ledgerFile, '--session', paths.sessionFile];
+    if (flags.pollMs) childArgs.push('--poll-ms', String(flags.pollMs));
+    if (flags.cookies) childArgs.push('--cookies', flags.cookies);
+    if (flags.proxy) childArgs.push('--proxy', flags.proxy);
+    const child = spawn(process.execPath, childArgs, {
+      detached: true,
+      stdio: ['ignore', logFd, logFd],
+      env: { ...process.env, X_SESSION_FILE: paths.sessionFile, X_MENTIONS_LEDGER: paths.ledgerFile }
+    });
+    child.unref();
+    fs.closeSync(logFd);
+    await new Promise((r) => setTimeout(r, 500));
+    const result = { running: pidAlive(child.pid), pid: child.pid, paths, logFile: paths.logFile };
+    console.log(flags.json ? JSON.stringify({ ok: true, data: result }, null, 2) : result);
+    return;
+  }
+  if (sub === 'run') {
+    if (command === 'daemon') { await handleDaemonCommand(args, flags); return; }
+    if (command === 'mentions') { handleMentionsCommand(args, flags); return; }
+
+    const client = new XUseClient({
+      ...(flags.cookies ? { cookiesPath: flags.cookies } : {}),
+      ...(flags.proxy ? { proxyUrl: flags.proxy } : {}),
+      sessionFile: paths.sessionFile
+    });
+    await runDaemon({
+      client,
+      ledgerFile: paths.ledgerFile,
+      stateFile: paths.stateFile,
+      eventFile: paths.eventFile,
+      pollMs: flags.pollMs || 30000,
+      timelineType: 'Mentions',
+      count: 20
+    });
+    return;
+  }
+  throw new Error('Usage: xuse daemon start|stop|status [--poll-ms N] [--ledger PATH] [--session PATH]');
+}
+
+function handleMentionsCommand(args, flags) {
+  if (args[0] !== 'new') throw new Error('Usage: xuse mentions new [--ledger PATH] [--since ISO] [--json]');
+  const paths = daemonPaths(flags);
+  const ledger = loadLedger(paths.ledgerFile);
+  const items = newMentions(ledger, { since: flags.since || undefined });
+  if (flags.json) {
+    console.log(JSON.stringify({ ok: true, data: { ledgerFile: paths.ledgerFile, count: items.length, mentions: items } }, null, 2));
+  } else {
+    for (const m of items) console.log(`${m.at || ''} @${m.from || '?'} [${m.status}] ${m.url || m.id}`);
+    console.log(`${items.length} mention(s) in ${paths.ledgerFile}`);
+  }
 }
 
 function ask(rl, prompt) {
