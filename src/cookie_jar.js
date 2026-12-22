@@ -173,8 +173,8 @@ class CookieJar {
       .filter((c) => c.name === name && c.value !== '' && !isExpired(c, now))
       .sort((a, b) => {
         if (b.updatedAtMs !== a.updatedAtMs) return b.updatedAtMs - a.updatedAtMs;
-        const aX = a.domain.endsWith('x.com') ? 0 : 1;
-        const bX = b.domain.endsWith('x.com') ? 0 : 1;
+        const aX = a.domain === 'x.com' || a.domain.endsWith('.x.com') ? 0 : 1;
+        const bX = b.domain === 'x.com' || b.domain.endsWith('.x.com') ? 0 : 1;
         return aX - bX;
       });
   }
