@@ -2,6 +2,7 @@ const { parseHTML } = require('linkedom');
 const { ClientTransaction } = require('x-client-transaction-id');
 const { BEARER_TOKEN, API_X_HOST, DEFAULT_USER_AGENT, DEFAULT_QUERY_IDS } = require('./constants');
 const { resolveCredentials, loadSavedConfig } = require('./auth');
+const { CookieJar } = require('./cookie_jar');
 const { CircuitBreaker } = require('./circuit_breaker');
 const { RateLimiter } = require('./rate_limiter');
 const { createProxyAgent, httpRequest, parseGraphQLResponse } = require('./transport');
@@ -10,6 +11,7 @@ const usersOps = require('./operations/users');
 const mediaOps = require('./operations/media');
 const profileOps = require('./operations/profile');
 const dmOps = require('./operations/dm');
+const notificationsOps = require('./operations/notifications');
 
 /**
  * Browserless X (Twitter) GraphQL client designed for AI agents and CLI workflows.
@@ -21,6 +23,11 @@ class XUseClient {
    * @param {Array<Object>} [options.cookies] - In-memory cookie array.
    * @param {string} [options.authToken] - Direct X `auth_token` cookie value.
    * @param {string} [options.ct0] - Direct X `ct0` CSRF token value.
+   * @param {string} [options.sessionFile] - Persistent cookie-jar file
+   *   (or env X_SESSION_FILE). When set, the jar owns the session: the
+   *   Cookie header and x-csrf-token come from it (seeded once from
+   *   cookiesPath / X_COOKIES_PATH) and every response's Set-Cookie is
+   *   applied back to it. Without it, credentials resolve as before.
    * @param {string} [options.proxyUrl] - Optional SOCKS5/HTTP proxy URL.
    * @param {string} [options.userAgent] - Custom User-Agent header.
    * @param {Object} [options.queryIds] - GraphQL queryId overrides.
@@ -46,6 +53,11 @@ class XUseClient {
     this.ct0 = options.ct0 || process.env.X_CT0 || '';
     this.cookieHeader = '';
 
+    this.sessionFile =
+      options.sessionFile !== undefined ? options.sessionFile || null : process.env.X_SESSION_FILE || null;
+    this.cookieJar = null;
+    this.sessionPersistError = null;
+
     this.bearerToken = BEARER_TOKEN;
     this.userAgent = options.userAgent || DEFAULT_USER_AGENT;
     this.queryIds = { ...DEFAULT_QUERY_IDS, ...options.queryIds };
@@ -65,8 +77,70 @@ class XUseClient {
     });
   }
 
+  _ensureCookieJar() {
+    if (!this.cookieJar) {
+      this.cookieJar = new CookieJar({
+        file: this.sessionFile,
+        seedFile: this.cookiesPath || loadSavedConfig().cookiesPath || null
+      });
+      this.cookieJar.load();
+    }
+    return this.cookieJar;
+  }
+
+  _syncAuthFromJar() {
+    this.cookieHeader = this.cookieJar.cookieHeader();
+    this.ct0 = this.cookieJar.get('ct0') || '';
+    this.authToken = this.cookieJar.get('auth_token') || '';
+  }
+
+  /**
+   * Apply a response's Set-Cookie headers to the session jar (when one
+   * is configured) and refresh the in-memory header/csrf from it. Runs
+   * for success and HTTP-error responses alike. A persistence failure
+   * does not mask the response itself — the jar keeps the rotated
+   * values in memory, the next change retries the save, and the error
+   * is surfaced via getSessionStatus().persistError.
+   */
+  _applyResponseCookies(headers) {
+    if (!this.sessionFile || !headers) return;
+    try {
+      this._ensureCookieJar().applySetCookie(headers);
+      this.sessionPersistError = null;
+    } catch (err) {
+      this.sessionPersistError = err.message;
+    }
+    if (this.cookieJar) this._syncAuthFromJar();
+  }
+
+  /**
+   * Session-jar status (no cookie values), or null when no sessionFile
+   * is configured. Loading the jar seeds it from cookiesPath on first
+   * use.
+   * @returns {{file:string, cookieNames:string[], hasAuthToken:boolean,
+   *   hasCt0:boolean, state:'ready'|'needs_login', updatedAt:string|null,
+   *   persistError?:string}|null}
+   */
+  getSessionStatus() {
+    if (!this.sessionFile) return null;
+    const status = this._ensureCookieJar().status();
+    if (this.sessionPersistError) status.persistError = this.sessionPersistError;
+    return status;
+  }
+
   _ensureAuth() {
     if (this.cookieHeader && this.ct0) return;
+    if (this.sessionFile) {
+      this._ensureCookieJar();
+      this._syncAuthFromJar();
+      if (!this.authToken || !this.ct0) {
+        throw new Error(
+          'X session needs login: session jar is missing auth_token and/or ct0 ' +
+            `(state: ${this.cookieJar.status().state}). Seed it via cookiesPath / X_COOKIES_PATH or log in again.`
+        );
+      }
+      return;
+    }
     const creds = resolveCredentials({
       cookiesPath: this.cookiesPath,
       cookiesInput: this.cookiesInput,
@@ -92,8 +166,14 @@ class XUseClient {
 
     const isWriteMethod = String(options.method || 'GET').toUpperCase() !== 'GET';
     try {
-      return await httpRequest(options, postData, this.agent);
+      const res = await httpRequest(options, postData, this.agent);
+      // transport resolves HTTP error statuses normally, so this also
+      // captures Set-Cookie (e.g. a ct0 rotation) on error responses,
+      // before _parseGraphQL turns them into thrown errors.
+      this._applyResponseCookies(res?.headers);
+      return res;
     } catch (err) {
+      if (err?.headers) this._applyResponseCookies(err.headers);
       if (isWriteMethod) {
         const writeErr = new Error(
           `Write request interrupted before complete response (${err.message}). Status is unknown — STOP and verify manually on X before repeating.`
@@ -483,6 +563,33 @@ class XUseClient {
   getBadgeCounts() {
     return usersOps.getBadgeCounts(this);
   }
+
+  /**
+   * Lightweight unread-badge poll for the active account via the web
+   * client's fetchNotificationBadgeCountsQuery (x-twitter-polling
+   * header). Counts against the normal read budget / circuit breaker.
+   * @returns {Promise<{ntabUnreadCount:number, xchatUnreadCount:number,
+   *   grokBotUnreadCount:number, grokBotPrimaryUnreadCount:number}>}
+   */
+  getNotificationBadgeCounts() {
+    return notificationsOps.getNotificationBadgeCounts(this);
+  }
+
+  /**
+   * One page of the web client's NotificationsTimeline. Does not mark
+   * anything as read. Counts against the normal read budget / breaker.
+   * @param {Object} [options]
+   * @param {'All'|'Priority'|'Mentions'} [options.timelineType='Mentions']
+   * @param {number} [options.count=20]
+   * @param {string|null} [options.cursor=null] - Previous nextCursor.
+   * @returns {Promise<{items:Array<{id:string|null,type:string|null,
+   *   message:string|null,tweet:Object|null}>, nextCursor:string|null,
+   *   timelineType:string, cursors:Array<Object>}>}
+   */
+  getNotificationsTimeline(options = {}) {
+    return notificationsOps.getNotificationsTimeline(this, options);
+  }
+
 
   /**
    * Publish a single tweet. Never auto-retried on failure to prevent duplicate posts.

@@ -170,6 +170,7 @@ module.exports = {
   VAULT_PATH,
   loadSavedConfig,
   saveConfig,
+  isAllowedXDomain,
   resolveCredentials,
   encryptCookiesVault,
   decryptCookiesVault,

@@ -442,3 +442,37 @@ Found a security vulnerability? Please report it privately as described in [`SEC
 - **Personal & open contribution:** Free for personal, research, educational, and noncommercial development; pull requests are welcome.
 - **No commercial use:** Selling, commercial deployment, or paid SaaS hosting is not permitted without written permission.
 - **No rebranding / attribution removal:** Copies and forks must preserve the `Required Notice:` in [`NOTICE`](NOTICE) and may not use the `x-use` name or logo to mislead or rebrand as an original work.
+
+## Mentions daemon (agent X client)
+
+Always-on, read-only mentions inbox that behaves like the X web client:
+it polls the lightweight notification badge counter and reads the
+`Mentions` notifications timeline only when the counter changes, merging
+results into a persistent mentions ledger (dedup by tweet id). It never
+posts, replies, likes, follows, or marks notifications as read.
+
+```bash
+export X_COOKIES_PATH=/path/to/cookies.json   # seed, first run only
+export X_PROXY_URL=socks5h://127.0.0.1:10820  # egress proxy, if used
+xuse daemon start --poll-ms 30000 --json
+xuse daemon status --json
+xuse mentions new --json
+xuse daemon stop --json
+```
+
+Files (default under `~/.x-use/`, override with `X_DAEMON_DIR`,
+`X_MENTIONS_LEDGER`, `X_SESSION_FILE`, or `--ledger` / `--session`):
+
+- `session-cookies.json` — persistent cookie jar (0600), seeded once from
+  `X_COOKIES_PATH`; every server `Set-Cookie` rotation is saved atomically.
+- `mentions-ledger.json` — one record per mention with status/reply/decision.
+- `daemon-state.json`, `daemon-events.jsonl`, `daemon.log` — daemon state,
+  local event queue (`mention_new`, errors), and clean log (no secrets).
+
+Limits: the mentions timeline and badge counter can miss spam-filtered
+replies (observed 2026-12-13), so the ledger status
+`provisional_unanswered` is not proof of no reply. Targeted reconciliation
+of own posts whose reply count changed is the next step and is not in this
+MVP. Badge polling counts toward the x-use read budget (50 reads / 15 min);
+errors 226, rate limit, breaker, challenge, or auth stop the daemon instead
+of retrying.
